@@ -1,0 +1,283 @@
+-- مخطط قاعدة البيانات على PostgreSQL (CranL) — يُطبَّق تلقائياً عند تشغيل المنصة، وآمن لإعادة التشغيل
+
+-- المشرفون (تسجيل دخول لوحة التحكم)
+create table if not exists public.admins (
+  user_id       uuid primary key default gen_random_uuid(),
+  email         text not null unique,
+  password_hash text not null,
+  created_at    timestamptz not null default now()
+);
+
+-- تخزين الملفات داخل قاعدة البيانات (يُستخدم فقط إذا لم يُضبط تخزين S3)
+create table if not exists public.storage_objects (
+  bucket       text not null,
+  path         text not null,
+  content_type text,
+  data         bytea not null,
+  size         int not null,
+  updated_at   timestamptz not null default now(),
+  primary key (bucket, path)
+);
+
+-- قيم داخلية للمنصة (مثل البادئة السرية لمسارات ملفات S3)
+create table if not exists public.app_kv (
+  key   text primary key,
+  value text not null
+);
+insert into public.app_kv (key, value)
+values ('storage_prefix', replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''))
+on conflict (key) do nothing;
+
+-- -------------------------------------------------------------------
+-- 2) الوظائف (معلم، مشرف، إداري ...)
+-- ---------------------------------------------------------------------
+create table if not exists public.job_roles (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null unique,                 -- اسم الوظيفة: معلم
+  folder_name text not null,                        -- اسم مجلد الأرشفة: المعلمين
+  slug        text not null unique,                 -- معرّف لاتيني يُستخدم في مسارات التخزين
+  sort_order  int  not null default 0,
+  is_active   boolean not null default true,
+  created_at  timestamptz not null default now(),
+  constraint job_roles_slug_chk check (slug ~ '^[a-z0-9-]+$')
+);
+
+-- ---------------------------------------------------------------------
+-- 3) قوالب العقود (قالب واحد لكل وظيفة)
+-- ---------------------------------------------------------------------
+create table if not exists public.contract_templates (
+  id                  uuid primary key default gen_random_uuid(),
+  role_id             uuid not null unique references public.job_roles(id) on delete cascade,
+  mode                text not null default 'editor' check (mode in ('editor', 'pdf')),
+  title               text not null default 'عقد عمل',
+  body_html           text not null default '',
+  background_path     text,                          -- صورة الكليشة (templates bucket)
+  margins             jsonb not null default '{"top":45,"right":20,"bottom":30,"left":20}'::jsonb, -- بالمليمتر
+  font_size           int  not null default 15,
+  source_file_path    text,                          -- ملف Word/PDF الأصلي
+  source_file_type    text check (source_file_type in ('docx', 'pdf')),
+  pdf_page_paths      text[] not null default '{}',  -- صور صفحات ملف PDF (للعرض)
+  signature_box       jsonb not null default '{"x":6,"y":80,"w":40,"h":14}'::jsonb, -- موضع التوقيع بالنسبة المئوية على آخر صفحة (قوالب PDF)
+  show_employee_block boolean not null default true, -- إظهار جدول بيانات الموظف أسفل العقد
+  signature_placement text not null default 'table' check (signature_placement in ('table', 'free')), -- table: في جدول البيانات، free: موضع حر (signature_box)
+  signature_size      int  not null default 90,       -- ارتفاع التوقيع بالبكسل (وضع الجدول)
+  updated_at          timestamptz not null default now(),
+  updated_by          uuid
+);
+
+-- ---------------------------------------------------------------------
+-- 4) الموظفون المستهدفون
+-- ---------------------------------------------------------------------
+create table if not exists public.employees (
+  id               uuid primary key default gen_random_uuid(),
+  full_name        text not null,
+  national_id      text not null unique,
+  phone            text,                           -- بصيغة دولية بدون + (مثال 9665XXXXXXXX)، قد يكون ناقصاً ويُستكمل لاحقاً
+  email            text,
+  national_address text,                           -- العنوان الوطني المختصر (RRRD2929)
+  role_id          uuid references public.job_roles(id) on delete set null,
+  invite_token     uuid not null unique default gen_random_uuid(), -- رابط التوقيع الشخصي
+  source           text not null default 'import' check (source in ('import', 'manual', 'self')),
+  reminders_sent   int not null default 0,
+  last_reminded_at timestamptz,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  constraint employees_nid_chk check (national_id ~ '^[0-9]{6,15}$')
+);
+create index if not exists employees_role_idx on public.employees(role_id);
+create index if not exists employees_name_idx on public.employees using btree (full_name);
+
+-- ---------------------------------------------------------------------
+-- 5) العقود الموقعة (الأرشيف)
+-- ---------------------------------------------------------------------
+create table if not exists public.contracts (
+  id                 uuid primary key default gen_random_uuid(),
+  employee_id        uuid not null references public.employees(id) on delete cascade,
+  role_id            uuid references public.job_roles(id) on delete set null,
+  template_id        uuid references public.contract_templates(id) on delete set null,
+  contract_year      int  not null,
+  status             text not null default 'pending_upload' check (status in ('pending_upload', 'signed')),
+  -- لقطة من بيانات الموظف وقت التوقيع (للأرشفة القانونية)
+  full_name          text not null,
+  national_id        text not null,
+  phone              text not null,
+  email              text,
+  national_address   text,
+  approval_status    text not null default 'approved' constraint contracts_approval_status_chk check (approval_status in ('approved', 'pending')), -- pending: هوية غير مسجلة بانتظار اعتماد الإدارة
+  role_name          text not null,
+  folder_name        text not null,               -- مجلد التصنيف: المعلمين
+  file_name          text not null,               -- اسم الملف: أحمد محمد العلي - 2026
+  pdf_path           text,                        -- signed-contracts bucket
+  image_path         text,
+  signature_path     text,
+  consent_text       text,
+  template_snapshot  jsonb,
+  upload_secret_hash text,
+  ip_address         text,
+  user_agent         text,
+  signed_at          timestamptz,
+  whatsapp_status    text,                        -- sent | failed | manual | skipped
+  whatsapp_error     text,
+  created_at         timestamptz not null default now()
+);
+create index if not exists contracts_employee_idx on public.contracts(employee_id);
+create index if not exists contracts_year_idx on public.contracts(contract_year, status);
+-- عقد موقّع واحد فقط لكل موظف في السنة
+create unique index if not exists contracts_one_signed_per_year
+  on public.contracts(employee_id, contract_year) where status = 'signed';
+
+-- ---------------------------------------------------------------------
+-- 6) الإعدادات (صف واحد)
+-- ---------------------------------------------------------------------
+create table if not exists public.app_settings (
+  id                        int primary key default 1 check (id = 1),
+  org_name                  text not null default 'الجمعية',
+  contract_year             int  not null default extract(year from now())::int,
+  allow_unregistered        boolean not null default true,   -- السماح لغير المسجلين في القائمة بالتوقيع
+  strict_id_validation      boolean not null default true,   -- التحقق من صحة رقم الهوية (10 أرقام + خوارزمية التحقق)
+  default_country_code      text not null default '966',
+  public_base_url           text,                            -- رابط المنصة المستخدم في رسائل واتساب
+  consent_text              text not null default 'أقر بأنني قرأت جميع بنود العقد وأوافق عليها',
+  whatsapp_enabled          boolean not null default false,
+  whatsapp_endpoint         text,
+  whatsapp_token            text,
+  whatsapp_auth_header      text not null default 'Authorization',
+  whatsapp_token_prefix     text not null default 'Bearer ',
+  whatsapp_body_format      text not null default 'json' check (whatsapp_body_format in ('json', 'form')),
+  whatsapp_body_template    text not null default '{"phone":"{{phone}}","message":"{{message}}","media_url":"{{media_url}}","file_name":"{{file_name}}"}', -- رسالة مع ملف (العقد الموقع)
+  whatsapp_text_endpoint    text,                                                                      -- اختياري: رابط مختلف للرسائل النصية (التذكير)
+  whatsapp_text_body_template text not null default '{"phone":"{{phone}}","message":"{{message}}"}',   -- رسالة نصية فقط (التذكير)
+  whatsapp_contract_message text not null default 'مرحباً {{الاسم}}، تم توقيع عقدك بنجاح لدى {{الجهة}}. مرفق نسخة العقد الموقّع: {{رابط_العقد}}',
+  whatsapp_reminder_message text not null default 'مرحباً {{الاسم}}، نذكّرك بتوقيع عقدك لدى {{الجهة}} عبر الرابط التالي: {{رابط_التوقيع}}',
+  updated_at                timestamptz not null default now()
+);
+alter table public.app_settings add column if not exists whatsapp_text_endpoint text;
+alter table public.app_settings add column if not exists logo_path text;                       -- شعار الجمعية (bucket templates)
+alter table public.app_settings add column if not exists logo_on_contract boolean not null default true; -- إظهار الشعار أعلى العقد
+alter table public.app_settings add column if not exists whatsapp_text_body_template text not null default '{"phone":"{{phone}}","message":"{{message}}"}';
+insert into public.app_settings (id) values (1) on conflict (id) do nothing;
+
+-- ---------------------------------------------------------------------
+-- 7) سجل رسائل واتساب
+-- ---------------------------------------------------------------------
+create table if not exists public.whatsapp_logs (
+  id          uuid primary key default gen_random_uuid(),
+  employee_id uuid references public.employees(id) on delete cascade,
+  contract_id uuid references public.contracts(id) on delete set null,
+  kind        text not null check (kind in ('contract', 'reminder')),
+  channel     text not null check (channel in ('api', 'manual')),
+  status      text not null,
+  response    text,
+  created_at  timestamptz not null default now()
+);
+create index if not exists whatsapp_logs_employee_idx on public.whatsapp_logs(employee_id);
+
+-- ---------------------------------------------------------------------
+-- 8) عرض حالة التوقيع لكل موظف حسب سنة العقد الحالية
+-- ---------------------------------------------------------------------
+create or replace view public.employee_status
+with (security_invoker = true) as
+select
+  e.id,
+  e.full_name,
+  e.national_id,
+  e.phone,
+  e.role_id,
+  r.name        as role_name,
+  r.folder_name as folder_name,
+  e.invite_token,
+  e.source,
+  e.reminders_sent,
+  e.last_reminded_at,
+  e.created_at,
+  c.id          as contract_id,
+  c.signed_at,
+  c.pdf_path,
+  c.image_path,
+  c.file_name,
+  c.whatsapp_status,
+  (c.id is not null) as is_signed,
+  e.email,
+  e.national_address,
+  c.approval_status
+from public.employees e
+left join public.job_roles r on r.id = e.role_id
+left join public.app_settings s on s.id = 1
+left join public.contracts c
+  on c.employee_id = e.id
+ and c.status = 'signed'
+ and c.contract_year = s.contract_year;
+
+-- ---------------------------------------------------------------------
+-- 9) تحديث updated_at تلقائياً
+-- ---------------------------------------------------------------------
+create or replace function public.touch_updated_at()
+returns trigger language plpgsql as $$
+begin
+  new.updated_at = now();
+  return new;
+end $$;
+
+drop trigger if exists trg_employees_touch on public.employees;
+create trigger trg_employees_touch before update on public.employees
+  for each row execute function public.touch_updated_at();
+
+drop trigger if exists trg_templates_touch on public.contract_templates;
+create trigger trg_templates_touch before update on public.contract_templates
+  for each row execute function public.touch_updated_at();
+
+drop trigger if exists trg_settings_touch on public.app_settings;
+create trigger trg_settings_touch before update on public.app_settings
+  for each row execute function public.touch_updated_at();
+
+-- ---------------------------------------------------------------------
+-- 12b) طلبات تعديل البيانات بعد التوقيع + رابط التعديل المباشر
+-- ---------------------------------------------------------------------
+
+create table if not exists public.edit_requests (
+  id                 uuid primary key default gen_random_uuid(),
+  employee_id        uuid not null references public.employees(id) on delete cascade,
+  contract_id        uuid references public.contracts(id) on delete set null,
+  source             text not null default 'request' check (source in ('request', 'link')),
+  status             text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  old_data           jsonb not null default '{}'::jsonb,   -- {full_name, phone, email}
+  new_data           jsonb not null default '{}'::jsonb,
+  employee_note      text,
+  admin_note         text,
+  upload_secret_hash text,                                 -- لتحديث ملف العقد من متصفح الموظف (رابط التعديل)
+  created_at         timestamptz not null default now(),
+  decided_at         timestamptz,
+  decided_by         uuid
+);
+create index if not exists edit_requests_status_idx on public.edit_requests(status, created_at desc);
+create index if not exists edit_requests_employee_idx on public.edit_requests(employee_id);
+
+alter table public.employees add column if not exists edit_token uuid unique;
+alter table public.employees add column if not exists edit_token_expires_at timestamptz;
+
+
+-- ---------------------------------------------------------------------
+-- 13) بيانات أولية: وظائف افتراضية مع قالب عقد نموذجي
+-- ---------------------------------------------------------------------
+insert into public.job_roles (name, folder_name, slug, sort_order) values
+  ('معلم',  'المعلمين',  'teachers',    1),
+  ('مشرف',  'المشرفين',  'supervisors', 2),
+  ('إداري', 'الإداريين', 'admins',      3)
+on conflict (name) do nothing;
+
+insert into public.contract_templates (role_id, title, body_html)
+select r.id,
+       'عقد عمل — ' || r.name,
+       '<h2 style="text-align:center">عقد عمل</h2>'
+    || '<p>إنه في يوم {{التاريخ}} تم الاتفاق بين كل من:</p>'
+    || '<p><b>الطرف الأول:</b> {{الجهة}}.</p>'
+    || '<p><b>الطرف الثاني:</b> {{الاسم}}، رقم الهوية/الإقامة: {{الهوية}}، رقم الجوال: {{الجوال}}، البريد الإلكتروني: {{البريد}}.</p>'
+    || '<p>على أن يعمل الطرف الثاني لدى الطرف الأول بوظيفة <b>{{الوظيفة}}</b> وفق البنود التالية:</p>'
+    || '<ol><li>مدة العقد سنة واحدة تبدأ من تاريخ التوقيع.</li>'
+    || '<li>يلتزم الطرف الثاني بأداء المهام المسندة إليه بأمانة وإخلاص.</li>'
+    || '<li>يلتزم الطرف الثاني بأنظمة ولوائح الجمعية.</li>'
+    || '<li>تسري أحكام نظام العمل فيما لم يرد به نص في هذا العقد.</li></ol>'
+from public.job_roles r
+on conflict (role_id) do nothing;
+
+-- ---------------------------------------------------------------------

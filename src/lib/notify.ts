@@ -1,5 +1,5 @@
 import "server-only";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { DbClient as SupabaseClient } from "@/lib/db/client-types";
 import { BUCKET_SIGNED, type AppSettings } from "./types";
 import { waMeLink } from "./utils";
 import { sendWhatsApp } from "./whatsapp";

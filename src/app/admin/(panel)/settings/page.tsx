@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
+import AdminsCard from "@/components/admin/AdminsCard";
 import { Building2, ImagePlus, Loader2, MessageCircle, Save, Send, ShieldCheck, Trash2 } from "lucide-react";
 import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
 import { toast } from "@/components/admin/toast";
@@ -429,6 +431,13 @@ export default function SettingsPage() {
           {testResult && <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-gray-50 p-2 text-xs text-gray-700" dir="ltr">{testResult}</pre>}
         </div>
       </Section>
+      <AdminsCard />
+      <p className="text-xs text-gray-500">
+        نقل البيانات من المنصة القديمة (Supabase):{" "}
+        <Link href="/admin/migrate" className="text-brand-600 underline">
+          صفحة النقل
+        </Link>
+      </p>
     </div>
   );
 }

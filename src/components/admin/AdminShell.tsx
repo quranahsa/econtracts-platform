@@ -15,7 +15,7 @@ import {
   ShieldAlert,
   Users,
 } from "lucide-react";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { DbClient as SupabaseClient } from "@/lib/db/client-types";
 import { getBrowserSupabase } from "@/lib/supabase/client";
 import type { AppSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -148,7 +148,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
           <h1 className="mt-3 text-lg font-bold">{state === "denied" ? "ليس لديك صلاحية الوصول" : "تعذر تحميل لوحة التحكم"}</h1>
           <p className="mt-2 text-sm text-gray-500">
             {state === "denied"
-              ? `الحساب ${ctx?.email ?? ""} ليس ضمن مشرفي الموارد البشرية. أضفه إلى جدول admins في Supabase.`
+              ? `الحساب ${ctx?.email ?? ""} ليس ضمن مشرفي الموارد البشرية. يمكن لمشرف حالي إضافته من صفحة الإعدادات.`
               : error}
           </p>
           <button className="btn-outline mt-5" onClick={logout}>

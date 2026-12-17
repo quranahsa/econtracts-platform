@@ -1,0 +1,359 @@
+import "server-only";
+import { Pool, types, type PoolClient } from "pg";
+import { SCHEMA_SQL } from "./schema";
+import type { DbResult, Filter, QueryPlan } from "./query";
+
+// التواريخ تُعاد كنص ISO (مثل Supabase) بدل كائنات Date
+const parseTz = types.getTypeParser(1184);
+const parseTs = types.getTypeParser(1114);
+types.setTypeParser(1184, (v) => (parseTz(v) as Date).toISOString());
+types.setTypeParser(1114, (v) => (parseTs(v) as Date).toISOString());
+types.setTypeParser(20, (v) => Number(v)); // count(*)
+
+const g = globalThis as unknown as { __ecPool?: Pool; __ecReady?: Promise<void>; __ecMeta?: Promise<Meta> };
+
+function sslOption(url: string) {
+  const mode = process.env.DATABASE_SSL ?? (/sslmode=(require|verify)/.test(url) ? "true" : "false");
+  if (mode === "false" || mode === "0") return undefined;
+  return { rejectUnauthorized: mode === "verify" };
+}
+
+export function getPool(): Pool {
+  if (!g.__ecPool) {
+    const url = process.env.DATABASE_URL ?? "";
+    if (!url) throw new Error("قاعدة البيانات غير مضبوطة (DATABASE_URL)");
+    g.__ecPool = new Pool({
+      connectionString: url.replace(/[?&]sslmode=[^&]*/, ""),
+      ssl: sslOption(url),
+      max: Number(process.env.DATABASE_POOL_MAX ?? 10),
+      idleTimeoutMillis: 30_000,
+    });
+  }
+  return g.__ecPool;
+}
+
+/** ينشئ الجداول تلقائياً عند أول اتصال (آمن لإعادة التشغيل) */
+export function ensureSchema(): Promise<void> {
+  if (!g.__ecReady) {
+    g.__ecReady = (async () => {
+      const c = await getPool().connect();
+      try {
+        await c.query("select pg_advisory_lock(727001)");
+        await c.query(SCHEMA_SQL);
+      } finally {
+        await c.query("select pg_advisory_unlock(727001)").catch(() => {});
+        c.release();
+      }
+    })().catch((e) => {
+      g.__ecReady = undefined;
+      throw e;
+    });
+  }
+  return g.__ecReady;
+}
+
+export async function query<R = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<R[]> {
+  await ensureSchema();
+  const r = await getPool().query(text, params);
+  return r.rows as R[];
+}
+
+export async function withTransaction<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  await ensureSchema();
+  const c = await getPool().connect();
+  try {
+    await c.query("begin");
+    const out = await fn(c);
+    await c.query("commit");
+    return out;
+  } catch (e) {
+    await c.query("rollback").catch(() => {});
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// بيانات الجداول (الأعمدة وأنواعها والمفاتيح) — للتحقق من الأسماء وتحويل القيم
+// ---------------------------------------------------------------------------
+interface Meta {
+  cols: Map<string, Map<string, string>>; // table -> column -> udt_name
+  pk: Map<string, string[]>;
+}
+
+async function meta(): Promise<Meta> {
+  if (!g.__ecMeta) {
+    g.__ecMeta = (async () => {
+      const rows = await query<{ table_name: string; column_name: string; udt_name: string }>(
+        `select table_name, column_name, udt_name from information_schema.columns where table_schema = 'public'`,
+      );
+      const cols = new Map<string, Map<string, string>>();
+      for (const r of rows) {
+        if (!cols.has(r.table_name)) cols.set(r.table_name, new Map());
+        cols.get(r.table_name)!.set(r.column_name, r.udt_name);
+      }
+      const pks = await query<{ table_name: string; column_name: string }>(
+        `select tc.table_name, kcu.column_name
+           from information_schema.table_constraints tc
+           join information_schema.key_column_usage kcu
+             on kcu.constraint_name = tc.constraint_name and kcu.table_schema = tc.table_schema
+          where tc.table_schema = 'public' and tc.constraint_type = 'PRIMARY KEY'`,
+      );
+      const pk = new Map<string, string[]>();
+      for (const r of pks) pk.set(r.table_name, [...(pk.get(r.table_name) ?? []), r.column_name]);
+      return { cols, pk };
+    })().catch((e) => {
+      g.__ecMeta = undefined;
+      throw e;
+    });
+  }
+  return g.__ecMeta;
+}
+
+/** جداول غير مسموح بالوصول لها عبر باني الاستعلامات (كلمات المرور والملفات) */
+const PRIVATE_TABLES = new Set(["admins", "storage_objects"]);
+
+// علاقات التضمين المستخدمة في select("*, rel(cols)")
+const RELATIONS: Record<string, { local: string; foreign: string }> = {
+  "job_roles.contract_templates": { local: "id", foreign: "role_id" },
+  "employees.job_roles": { local: "role_id", foreign: "id" },
+  "contracts.employees": { local: "employee_id", foreign: "id" },
+  "contracts.job_roles": { local: "role_id", foreign: "id" },
+  "contracts.contract_templates": { local: "template_id", foreign: "id" },
+  "contract_templates.job_roles": { local: "role_id", foreign: "id" },
+  "edit_requests.employees": { local: "employee_id", foreign: "id" },
+  "edit_requests.contracts": { local: "contract_id", foreign: "id" },
+  "whatsapp_logs.employees": { local: "employee_id", foreign: "id" },
+  "whatsapp_logs.contracts": { local: "contract_id", foreign: "id" },
+};
+
+class QueryError extends Error {
+  constructor(
+    message: string,
+    public code?: string,
+  ) {
+    super(message);
+  }
+}
+
+const q = (id: string) => `"${id.replace(/"/g, '""')}"`;
+
+function tableCols(m: Meta, table: string): Map<string, string> {
+  const c = m.cols.get(table);
+  if (!c || PRIVATE_TABLES.has(table)) throw new QueryError(`relation "public.${table}" does not exist`, "42P01");
+  return c;
+}
+
+function checkCol(cols: Map<string, string>, table: string, col: string) {
+  if (!cols.has(col)) throw new QueryError(`column ${table}.${col} does not exist`, "42703");
+}
+
+function splitTop(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of s) {
+    if (ch === "(") depth++;
+    if (ch === ")") depth--;
+    if (ch === "," && depth === 0) {
+      out.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur);
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+
+/** يحوّل نص select إلى أعمدة SQL مع دعم العلاقات المتداخلة */
+function selectList(m: Meta, table: string, alias: string, columns: string): string {
+  const cols = tableCols(m, table);
+  const parts: string[] = [];
+  for (const item of splitTop(columns || "*")) {
+    const emb = item.match(/^([a-z_][a-z0-9_]*)(?:!inner)?\(([\s\S]*)\)$/);
+    if (emb) {
+      const [, rel, inner] = emb;
+      const r = RELATIONS[`${table}.${rel}`];
+      if (!r) throw new QueryError(`Could not find a relationship between '${table}' and '${rel}'`, "PGRST200");
+      const relCols = tableCols(m, rel);
+      checkCol(cols, table, r.local);
+      checkCol(relCols, rel, r.foreign);
+      const sub = selectList(m, rel, "e_" + rel, inner);
+      parts.push(
+        `(select row_to_json(x) from (select ${sub} from ${q(rel)} as ${q("e_" + rel)} where ${q("e_" + rel)}.${q(r.foreign)} = ${q(alias)}.${q(r.local)} limit 1) x) as ${q(rel)}`,
+      );
+    } else if (item === "*") {
+      parts.push(`${q(alias)}.*`);
+    } else {
+      const col = item.replace(/::.*$/, "");
+      if (!/^[a-z_][a-z0-9_]*$/.test(col)) throw new QueryError(`invalid column "${item}"`);
+      checkCol(cols, table, col);
+      parts.push(`${q(alias)}.${q(col)}`);
+    }
+  }
+  return parts.join(", ");
+}
+
+function toDb(udt: string | undefined, v: unknown): unknown {
+  if (v === undefined) return null;
+  if ((udt === "jsonb" || udt === "json") && v !== null) return JSON.stringify(v);
+  return v;
+}
+
+function whereClause(m: Meta, table: string, alias: string, filters: Filter[], params: unknown[]): string {
+  if (!filters.length) return "";
+  const cols = tableCols(m, table);
+  const conds = filters.map(({ col, op, value }) => {
+    checkCol(cols, table, col);
+    const c = `${q(alias)}.${q(col)}`;
+    const udt = cols.get(col);
+    const p = (v: unknown) => {
+      params.push(toDb(udt, v));
+      return `$${params.length}`;
+    };
+    switch (op) {
+      case "eq":
+        return `${c} = ${p(value)}`;
+      case "neq":
+        return `${c} <> ${p(value)}`;
+      case "gt":
+        return `${c} > ${p(value)}`;
+      case "gte":
+        return `${c} >= ${p(value)}`;
+      case "lt":
+        return `${c} < ${p(value)}`;
+      case "lte":
+        return `${c} <= ${p(value)}`;
+      case "like":
+        return `${c} like ${p(value)}`;
+      case "ilike":
+        return `${c} ilike ${p(value)}`;
+      case "in": {
+        const arr = Array.isArray(value) ? value : [];
+        if (!arr.length) return "false";
+        return `${c} = any(${p(arr)})`;
+      }
+      case "is":
+        if (value === null) return `${c} is null`;
+        return `${c} is ${value ? "true" : "false"}`;
+      default:
+        throw new QueryError(`unsupported filter ${op as string}`);
+    }
+  });
+  return " where " + conds.join(" and ");
+}
+
+function orderClause(m: Meta, table: string, alias: string, order: QueryPlan["order"]): string {
+  if (!order.length) return "";
+  const cols = tableCols(m, table);
+  return (
+    " order by " +
+    order
+      .map((o) => {
+        checkCol(cols, table, o.col);
+        return `${q(alias)}.${q(o.col)} ${o.ascending ? "asc" : "desc"}`;
+      })
+      .join(", ")
+  );
+}
+
+function finish(rows: Record<string, unknown>[], plan: QueryPlan, count: number | null, wantRows: boolean): DbResult {
+  if (!wantRows) return { data: null, error: null, count };
+  if (plan.single) {
+    if (rows.length === 1) return { data: rows[0], error: null, count };
+    if (rows.length === 0 && plan.single === "maybe") return { data: null, error: null, count };
+    return {
+      data: null,
+      error: { message: "JSON object requested, multiple (or no) rows returned", code: "PGRST116" },
+      count,
+    };
+  }
+  return { data: rows, error: null, count };
+}
+
+/** ينفّذ خطة استعلام على PostgreSQL ويعيد النتيجة بصيغة supabase-js */
+export async function executePlan(plan: QueryPlan): Promise<DbResult> {
+  try {
+    const m = await meta();
+    const table = plan.table;
+    const cols = tableCols(m, table);
+    const params: unknown[] = [];
+
+    if (plan.action === "select") {
+      const where = whereClause(m, table, "t", plan.filters, params);
+      let count: number | null = null;
+      if (plan.count) {
+        const r = await query<{ n: number }>(`select count(*) as n from ${q(table)} as t${where}`, params);
+        count = r[0]?.n ?? 0;
+        if (plan.head) return { data: null, error: null, count };
+      }
+      let sql = `select ${selectList(m, table, "t", plan.columns ?? "*")} from ${q(table)} as t${where}`;
+      sql += orderClause(m, table, "t", plan.order);
+      if (plan.limit != null) sql += ` limit ${Math.max(0, Math.floor(plan.limit))}`;
+      if (plan.offset != null) sql += ` offset ${Math.max(0, Math.floor(plan.offset))}`;
+      const rows = await query(sql, params);
+      return finish(rows, plan, count, true);
+    }
+
+    let mutation: string;
+    if (plan.action === "insert" || plan.action === "upsert") {
+      const rowsIn = (Array.isArray(plan.values) ? plan.values : [plan.values ?? {}]) as Record<string, unknown>[];
+      if (!rowsIn.length) return { data: plan.returning ? [] : null, error: null, count: null };
+      const keys = [...new Set(rowsIn.flatMap((r) => Object.keys(r)))];
+      keys.forEach((k) => checkCol(cols, table, k));
+      const valuesSql = rowsIn
+        .map(
+          (r) =>
+            "(" +
+            keys
+              .map((k) => {
+                if (!(k in r) || r[k] === undefined) return "default";
+                params.push(toDb(cols.get(k), r[k]));
+                return `$${params.length}`;
+              })
+              .join(", ") +
+            ")",
+        )
+        .join(", ");
+      mutation = `insert into ${q(table)} (${keys.map(q).join(", ")}) values ${valuesSql}`;
+      if (plan.action === "upsert") {
+        const conflict = plan.onConflict ? plan.onConflict.split(",").map((s) => s.trim()) : (m.pk.get(table) ?? ["id"]);
+        conflict.forEach((k) => checkCol(cols, table, k));
+        const upd = keys.filter((k) => !conflict.includes(k));
+        mutation +=
+          ` on conflict (${conflict.map(q).join(", ")}) ` +
+          (plan.ignoreDuplicates || !upd.length
+            ? "do nothing"
+            : "do update set " + upd.map((k) => `${q(k)} = excluded.${q(k)}`).join(", "));
+      }
+    } else if (plan.action === "update") {
+      const vals = plan.values as Record<string, unknown>;
+      const keys = Object.keys(vals ?? {}).filter((k) => vals[k] !== undefined);
+      if (!keys.length) throw new QueryError("no values to update");
+      keys.forEach((k) => checkCol(cols, table, k));
+      const set = keys
+        .map((k) => {
+          params.push(toDb(cols.get(k), vals[k]));
+          return `${q(k)} = $${params.length}`;
+        })
+        .join(", ");
+      // تحديث بدون شروط ممنوع لتجنّب تعديل كل الصفوف بالخطأ
+      if (!plan.filters.length) throw new QueryError("UPDATE requires a WHERE clause", "21000");
+      mutation = `update ${q(table)} as t set ${set}${whereClause(m, table, "t", plan.filters, params)}`;
+    } else {
+      if (!plan.filters.length) throw new QueryError("DELETE requires a WHERE clause", "21000");
+      mutation = `delete from ${q(table)} as t${whereClause(m, table, "t", plan.filters, params)}`;
+    }
+
+    if (!plan.returning) {
+      await query(mutation, params);
+      return { data: null, error: null, count: null };
+    }
+    const sql = `with t as (${mutation} returning *) select ${selectList(m, table, "t", plan.returning)} from t`;
+    const rows = await query(sql, params);
+    return finish(rows, plan, null, true);
+  } catch (e) {
+    const err = e as { message?: string; code?: string; detail?: string };
+    return { data: null, error: { message: err.message ?? String(e), code: err.code, details: err.detail }, count: null };
+  }
+}

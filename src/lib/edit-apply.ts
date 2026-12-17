@@ -1,5 +1,5 @@
 import "server-only";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { DbClient as SupabaseClient } from "@/lib/db/client-types";
 import { newSecret, sha256 } from "./server-data";
 import { toPublicTemplate } from "./template-public";
 import { BUCKET_SIGNED, type AppSettings, type ContractTemplate, type PublicTemplate } from "./types";

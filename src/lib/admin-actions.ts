@@ -1,5 +1,5 @@
 "use client";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { DbClient as SupabaseClient } from "@/lib/db/client-types";
 import { BUCKET_SIGNED, type AppSettings } from "./types";
 import { COMPLETE_PROFILE_MESSAGE, fillVariables, waMeLink } from "./utils";
 
