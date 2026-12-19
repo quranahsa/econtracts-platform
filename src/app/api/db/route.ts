@@ -15,5 +15,7 @@ export async function POST(req: Request) {
   if (!plan || typeof plan.table !== "string" || !Array.isArray(plan.filters) || !Array.isArray(plan.order)) {
     return errorJson("طلب غير صالح");
   }
+  // حد أعلى لعدد الصفوف في الطلب الواحد من المتصفح (الصفحات تجلب على دفعات أو 20 صفاً)
+  if (plan.action === "select" && !plan.head && (plan.limit == null || plan.limit > 1000)) plan.limit = 1000;
   return json(await executePlan(plan));
 }

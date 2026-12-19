@@ -2,22 +2,59 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getServiceSupabase } from "./supabase/server";
-import type { AppSettings } from "./types";
+import type { AppSettings, ContractTemplate } from "./types";
+import { cached } from "./cache";
+import { reportError } from "./monitoring";
 
+/**
+ * الإعدادات تُقرأ في كل طلب توقيع، لذلك تُحفظ في الذاكرة 30 ثانية
+ * وتُمسح فوراً عند حفظها من لوحة التحكم (invalidateTable في منفّذ الاستعلامات).
+ */
 export async function loadSettings(): Promise<AppSettings> {
-  const sb = getServiceSupabase();
-  const { data, error } = await sb.from("app_settings").select("*").eq("id", 1).single();
-  if (error || !data) throw new Error("تعذر تحميل الإعدادات: " + (error?.message ?? ""));
-  return data as AppSettings;
+  const s = await cached("settings", { ttl: 30_000, tables: ["app_settings"] }, async () => {
+    const sb = getServiceSupabase();
+    const { data, error } = await sb.from("app_settings").select("*").eq("id", 1).single();
+    if (error || !data) throw new Error("تعذر تحميل الإعدادات: " + (error?.message ?? ""));
+    return data as AppSettings;
+  });
+  // نسخة حتى لا يُعدَّل الكائن المشترك بالخطأ
+  return { ...s };
 }
 
 export { logoUrl, toPublicTemplate } from "./template-public";
+
+export interface RoleWithTemplate {
+  id: string;
+  name: string;
+  folder_name: string;
+  slug: string;
+  is_active: boolean;
+  contract_templates: ContractTemplate | null;
+}
+
+/**
+ * الوظيفة مع قالب عقدها في استعلام واحد، محفوظة 30 ثانية في الذاكرة
+ * وتُمسح فوراً عند تعديل الوظيفة أو القالب. تُستخدم في كل خطوات التوقيع.
+ */
+export function loadRoleWithTemplate(roleId: string): Promise<RoleWithTemplate | null> {
+  return cached(`role-template:${roleId}`, { ttl: 30_000, tables: ["job_roles", "contract_templates"] }, async () => {
+    const { data, error } = await getServiceSupabase()
+      .from("job_roles")
+      .select("id,name,folder_name,slug,is_active,contract_templates(*)")
+      .eq("id", roleId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return (data ?? null) as RoleWithTemplate | null;
+  });
+}
 
 export function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 
 export function errorJson(message: string, status = 400, extra?: Record<string, unknown>) {
+  // أخطاء الخادم (500 فما فوق) تصل إلى Sentry قبل أن يشتكي المستخدم
+  if (status >= 500) reportError(new Error(message), { status });
   return json({ error: message, ...extra }, status);
 }
 

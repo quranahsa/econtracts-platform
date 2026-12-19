@@ -281,3 +281,63 @@ from public.job_roles r
 on conflict (role_id) do nothing;
 
 -- ---------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------
+-- 14) فهارس الأداء (Indexes) لكل عمود نبحث فيه أو نرتّب حسبه
+-- ---------------------------------------------------------------------
+-- العقود: البحث بالموظف والسنة والحالة (صفحة التوقيع، حالة المتابعة، إعادة الإرسال)
+create index if not exists contracts_emp_year_status_idx on public.contracts(employee_id, contract_year, status);
+-- الأرشيف: العقود الموقعة مرتبة بالمجلد ثم اسم الملف
+create index if not exists contracts_archive_idx on public.contracts(folder_name, file_name) where status = 'signed';
+-- الطلبات: العقود بانتظار الاعتماد مرتبة بتاريخ التوقيع (والشارة في القائمة)
+create index if not exists contracts_pending_approval_idx on public.contracts(signed_at desc)
+  where status = 'signed' and approval_status = 'pending';
+-- تنظيف محاولات التوقيع غير المكتملة
+create index if not exists contracts_pending_upload_idx on public.contracts(created_at) where status = 'pending_upload';
+-- مفاتيح خارجية (تسرّع الحذف والتحديث المتسلسل)
+create index if not exists contracts_role_idx on public.contracts(role_id);
+create index if not exists contracts_template_idx on public.contracts(template_id);
+create index if not exists edit_requests_contract_idx on public.edit_requests(contract_id);
+create index if not exists whatsapp_logs_contract_idx on public.whatsapp_logs(contract_id);
+create index if not exists whatsapp_logs_created_idx on public.whatsapp_logs(created_at);
+-- الموظفون: الترتيب بالاسم داخل الوظيفة، والبحث بالجوال
+create index if not exists employees_role_name_idx on public.employees(role_id, full_name);
+create index if not exists employees_phone_idx on public.employees(phone);
+create index if not exists employees_edit_token_exp_idx on public.employees(edit_token_expires_at) where edit_token is not null;
+
+-- البحث الجزئي بالاسم/الهوية/الجوال (ilike '%...%') يحتاج فهرس trigram؛ يُتخطى بهدوء إن لم يسمح الخادم بالإضافة
+do $$
+begin
+  create extension if not exists pg_trgm;
+exception when others then
+  raise notice 'pg_trgm not available: %', sqlerrm;
+end $$;
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_trgm') then
+    execute 'create index if not exists employees_search_trgm_idx on public.employees using gin ((full_name || '' '' || national_id || '' '' || coalesce(phone, '''') || '' '' || coalesce(email, '''')) gin_trgm_ops)';
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 15) المهام في الخلفية (Background jobs): رسائل واتساب، التذكير الجماعي، التنظيف، النسخ الاحتياطي
+-- ---------------------------------------------------------------------
+create table if not exists public.jobs (
+  id           bigserial primary key,
+  kind         text not null,
+  payload      jsonb not null default '{}'::jsonb,
+  status       text not null default 'queued' check (status in ('queued', 'running', 'done', 'failed')),
+  attempts     int not null default 0,
+  max_attempts int not null default 5,
+  run_at       timestamptz not null default now(),
+  locked_at    timestamptz,
+  last_error   text,
+  dedupe_key   text unique,          -- يمنع تكرار نفس المهمة (مثل النسخة الاحتياطية اليومية)
+  created_at   timestamptz not null default now(),
+  finished_at  timestamptz
+);
+alter table public.jobs add column if not exists priority int not null default 0; -- الأعلى أولاً: النسخ الاحتياطي ثم نسخة العقد ثم التذكير الجماعي
+drop index if exists public.jobs_queue_idx;
+create index if not exists jobs_queue_prio_idx on public.jobs(priority desc, run_at) where status = 'queued';
+create index if not exists jobs_running_idx on public.jobs(locked_at) where status = 'running';
+create index if not exists jobs_finished_idx on public.jobs(finished_at) where status in ('done', 'failed');

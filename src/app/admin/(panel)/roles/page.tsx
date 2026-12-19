@@ -6,7 +6,6 @@ import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
 import Modal from "@/components/admin/Modal";
 import { confirmDialog } from "@/components/admin/confirm";
 import { toast } from "@/components/admin/toast";
-import { fetchAll } from "@/lib/admin-actions";
 import type { JobRole } from "@/lib/types";
 import { cn, formatDateTime, slugify } from "@/lib/utils";
 
@@ -31,10 +30,10 @@ export default function RolesPage() {
       .order("name");
     if (error) toast(error.message, "error");
     setRoles((data as RoleRow[]) ?? []);
-    const emps = await fetchAll<{ role_id: string | null }>((f, t) => supabase.from("employees").select("role_id").range(f, t)).catch(() => []);
-    const m = new Map<string, number>();
-    emps.forEach((e) => e.role_id && m.set(e.role_id, (m.get(e.role_id) ?? 0) + 1));
-    setCounts(m);
+    const rc = await fetch("/api/admin/employees?role_counts=1", { credentials: "same-origin", cache: "no-store" })
+      .then((r) => r.json())
+      .catch(() => ({ counts: {} }));
+    setCounts(new Map(Object.entries((rc.counts ?? {}) as Record<string, number>)));
     setLoading(false);
   }, [supabase]);
 

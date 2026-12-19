@@ -2,15 +2,21 @@ import "server-only";
 import { Pool, types, type PoolClient } from "pg";
 import { SCHEMA_SQL } from "./schema";
 import type { DbResult, Filter, QueryPlan } from "./query";
+import { invalidateTable } from "@/lib/cache";
 
 // التواريخ تُعاد كنص ISO (مثل Supabase) بدل كائنات Date
-const parseTz = types.getTypeParser(1184);
-const parseTs = types.getTypeParser(1114);
-types.setTypeParser(1184, (v) => (parseTz(v) as Date).toISOString());
-types.setTypeParser(1114, (v) => (parseTs(v) as Date).toISOString());
-types.setTypeParser(20, (v) => Number(v)); // count(*)
+const g = globalThis as unknown as { __ecPool?: Pool; __ecReady?: Promise<void>; __ecMeta?: Promise<Meta>; __ecTypes?: boolean };
 
-const g = globalThis as unknown as { __ecPool?: Pool; __ecReady?: Promise<void>; __ecMeta?: Promise<Meta> };
+// مرة واحدة فقط لكل عملية (الوحدة قد تُحمَّل أكثر من مرة: الخادم + عامل المهام)
+if (!g.__ecTypes) {
+  g.__ecTypes = true;
+  const parseTz = types.getTypeParser(1184);
+  const parseTs = types.getTypeParser(1114);
+  const iso = (d: unknown) => (d instanceof Date ? d.toISOString() : d);
+  types.setTypeParser(1184, (v) => iso(parseTz(v)));
+  types.setTypeParser(1114, (v) => iso(parseTs(v)));
+  types.setTypeParser(20, (v) => Number(v)); // count(*)
+}
 
 function sslOption(url: string) {
   const mode = process.env.DATABASE_SSL ?? (/sslmode=(require|verify)/.test(url) ? "true" : "false");
@@ -22,11 +28,25 @@ export function getPool(): Pool {
   if (!g.__ecPool) {
     const url = process.env.DATABASE_URL ?? "";
     if (!url) throw new Error("قاعدة البيانات غير مضبوطة (DATABASE_URL)");
+    // Connection pooling: عدد ثابت من الاتصالات يُعاد استخدامها بين كل الطلبات
+    //  - max: أقصى عدد اتصالات من هذه النسخة (اجعل مجموعها لكل النسخ أقل من max_connections في قاعدة البيانات)
+    //  - connectionTimeoutMillis: لا ينتظر الطلب اتصالاً متاحاً أكثر من 10 ثوانٍ (بدل الانتظار للأبد تحت الضغط)
+    //  - statement_timeout: يُلغى أي استعلام يتجاوز 15 ثانية حتى لا يحجز اتصالاً ويوقف البقية
     g.__ecPool = new Pool({
       connectionString: url.replace(/[?&]sslmode=[^&]*/, ""),
       ssl: sslOption(url),
-      max: Number(process.env.DATABASE_POOL_MAX ?? 10),
+      max: Number(process.env.DATABASE_POOL_MAX ?? 20),
+      min: 0,
       idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: Number(process.env.DATABASE_CONNECT_TIMEOUT_MS ?? 10_000),
+      statement_timeout: Number(process.env.DATABASE_STATEMENT_TIMEOUT_MS ?? 15_000),
+      idle_in_transaction_session_timeout: 30_000,
+      keepAlive: true,
+      application_name: "econtracts",
+    });
+    // بدون هذا المستمع: انقطاع اتصال خامل (إعادة تشغيل قاعدة البيانات مثلاً) يُسقط الخادم بالكامل
+    g.__ecPool.on("error", (err) => {
+      console.error("[db] idle client error:", err.message);
     });
   }
   return g.__ecPool;
@@ -347,13 +367,21 @@ export async function executePlan(plan: QueryPlan): Promise<DbResult> {
 
     if (!plan.returning) {
       await query(mutation, params);
+      invalidateTable(table);
       return { data: null, error: null, count: null };
     }
     const sql = `with t as (${mutation} returning *) select ${selectList(m, table, "t", plan.returning)} from t`;
     const rows = await query(sql, params);
+    invalidateTable(table);
     return finish(rows, plan, null, true);
   } catch (e) {
     const err = e as { message?: string; code?: string; detail?: string };
     return { data: null, error: { message: err.message ?? String(e), code: err.code, details: err.detail }, count: null };
   }
+}
+
+/** حالة مجمع الاتصالات (لصفحة Health check) */
+export function poolStats() {
+  const p = g.__ecPool;
+  return p ? { total: p.totalCount, idle: p.idleCount, waiting: p.waitingCount, max: p.options.max ?? 0 } : null;
 }

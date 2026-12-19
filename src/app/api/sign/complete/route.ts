@@ -2,7 +2,9 @@ import { baseUrl, errorJson, isUuid, json, loadSettings, sha256 } from "@/lib/se
 import { getServiceSupabase } from "@/lib/supabase/server";
 import { BUCKET_SIGNED } from "@/lib/types";
 import { fillVariables, waMeLink } from "@/lib/utils";
-import { messageVars, sendWhatsApp } from "@/lib/whatsapp";
+import { messageVars } from "@/lib/whatsapp";
+import { enqueue } from "@/lib/jobs";
+import { objectExists } from "@/lib/storage/server";
 
 const LINK_TTL = 60 * 60 * 24 * 30; // 30 يوماً
 
@@ -20,7 +22,12 @@ export async function POST(req: Request) {
     const sb = getServiceSupabase();
     const settings = await loadSettings();
 
-    const { data: c } = await sb.from("contracts").select("*").eq("id", contract_id).maybeSingle();
+    // الأعمدة المطلوبة فقط (بدون نسخة القالب الكاملة template_snapshot)
+    const { data: c } = await sb
+      .from("contracts")
+      .select("id,employee_id,status,upload_secret_hash,pdf_path,image_path,file_name,full_name,phone,role_name,contract_year,approval_status")
+      .eq("id", contract_id)
+      .maybeSingle();
     if (!c || c.upload_secret_hash !== sha256(secret)) return errorJson("طلب غير صالح", 403);
     if (c.status === "signed") return json({ ok: true, already: true });
 
@@ -31,7 +38,8 @@ export async function POST(req: Request) {
     const { data: imgLink, error: imgErr } = await sb.storage
       .from(BUCKET_SIGNED)
       .createSignedUrl(c.image_path, LINK_TTL);
-    if (pdfErr || imgErr || !pdfLink || !imgLink) {
+    const uploaded = await Promise.all([objectExists(BUCKET_SIGNED, c.pdf_path), objectExists(BUCKET_SIGNED, c.image_path)]);
+    if (pdfErr || imgErr || !pdfLink || !imgLink || !uploaded.every(Boolean)) {
       return errorJson("لم يكتمل رفع ملف العقد، يرجى المحاولة مرة أخرى", 400);
     }
 
@@ -61,36 +69,17 @@ export async function POST(req: Request) {
       signUrl: `${baseUrl(req, settings)}/sign`,
     });
     const message = fillVariables(settings.whatsapp_contract_message, vars, false);
-    let whatsapp: { status: string; manual_url?: string; error?: string };
+    let whatsapp: { status: string; manual_url?: string };
 
     if (settings.whatsapp_enabled && settings.whatsapp_endpoint) {
-      const r = await sendWhatsApp(settings, {
-        phone: c.phone,
-        message,
-        name: c.full_name,
-        mediaUrl: imgLink.signedUrl,
-        imageUrl: imgLink.signedUrl,
-        pdfUrl: pdfLink.signedUrl,
-        fileName: `${c.file_name}.pdf`,
-      });
-      whatsapp = r.ok
-        ? { status: "sent" }
-        : { status: "failed", error: r.response, manual_url: waMeLink(c.phone, message) };
-      await sb.from("whatsapp_logs").insert({
-        employee_id: c.employee_id,
-        contract_id: c.id,
-        kind: "contract",
-        channel: "api",
-        status: r.ok ? "sent" : "failed",
-        response: `${r.status} ${r.response}`.slice(0, 1000),
-      });
+      // الإرسال عبر البوابة يتم في الخلفية (Background job) مع إعادة المحاولة تلقائياً عند الفشل،
+      // فلا ينتظر الموظف البوابة، ولا يتعطل التوقيع إن كانت متوقفة
+      await enqueue("whatsapp_contract", { contract_id: c.id }, { maxAttempts: 6 });
+      whatsapp = { status: "queued", manual_url: waMeLink(c.phone, message) };
     } else {
       whatsapp = { status: "manual", manual_url: waMeLink(c.phone, message) };
     }
-    await sb
-      .from("contracts")
-      .update({ whatsapp_status: whatsapp.status, whatsapp_error: whatsapp.error?.slice(0, 500) ?? null })
-      .eq("id", c.id);
+    await sb.from("contracts").update({ whatsapp_status: whatsapp.status }).eq("id", c.id);
 
     return json({
       ok: true,

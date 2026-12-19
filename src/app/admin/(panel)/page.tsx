@@ -19,7 +19,6 @@ import { confirmDialog } from "@/components/admin/confirm";
 import { WhatsAppIcon } from "@/components/sign/SignFlow";
 import {
   downloadSigned,
-  fetchAll,
   openSigned,
   resendContract,
   sendReminder,
@@ -30,40 +29,82 @@ import { cn, displayPhone, formatDateTime } from "@/lib/utils";
 
 type StatusFilter = "all" | "signed" | "pending";
 
+const PAGE_SIZE = 20;
+
+interface TrackingResponse {
+  rows: EmployeeStatusRow[];
+  total: number;
+  pending_with_phone: number;
+  page: number;
+  stats: { total: number; signed: number; by_role: Array<{ name: string; total: number; signed: number }> } | null;
+  error?: string;
+}
+
+async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(url, { credentials: "same-origin", cache: "no-store", ...init });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+  return j as T;
+}
+
 export default function DashboardPage() {
   const { supabase, settings } = useAdmin();
   const [rows, setRows] = useState<EmployeeStatusRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [srvStats, setSrvStats] = useState<TrackingResponse["stats"]>(null);
   const [roles, setRoles] = useState<JobRole[]>([]);
   const [loading, setLoading] = useState(true);
   const [live, setLive] = useState(false);
   const [q, setQ] = useState("");
+  const [qDebounced, setQDebounced] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [busy, setBusy] = useState<string | null>(null);
   const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
+  const [exporting, setExporting] = useState(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cc = settings.default_country_code;
 
+  // البحث يُرسل للخادم بعد توقف الكتابة 350ms
+  useEffect(() => {
+    const t = setTimeout(() => setQDebounced(q), 350);
+    return () => clearTimeout(t);
+  }, [q]);
+  useEffect(() => setPage(1), [qDebounced, roleFilter, status]);
+
+  const filterQs = useMemo(
+    () => new URLSearchParams({ q: qDebounced, role: roleFilter, status }).toString(),
+    [qDebounced, roleFilter, status],
+  );
+
+  // Pagination: 20 صفاً فقط في كل طلب، والإحصائيات تُحسب في قاعدة البيانات
   const load = useCallback(async () => {
     try {
-      const [data, r] = await Promise.all([
-        fetchAll<EmployeeStatusRow>((from, to) =>
-          supabase.from("employee_status").select("*").order("full_name").range(from, to),
-        ),
-        supabase.from("job_roles").select("*").order("sort_order"),
-      ]);
-      setRows(data);
-      setRoles((r.data as JobRole[]) ?? []);
+      const data = await getJson<TrackingResponse>(`/api/admin/tracking?${filterQs}&page=${page}`);
+      setRows(data.rows);
+      setTotal(data.total);
+      setPendingCount(data.pending_with_phone);
+      if (data.stats) setSrvStats(data.stats);
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
       setLoading(false);
     }
+  }, [filterQs, page]);
+
+  useEffect(() => {
+    void supabase
+      .from("job_roles")
+      .select("id,name,sort_order")
+      .order("sort_order")
+      .then((r) => setRoles((r.data as JobRole[]) ?? []));
   }, [supabase]);
 
   useEffect(() => {
     void load();
-    // تحديث لحظي عند أي توقيع أو تعديل
+    // تحديث لحظي: يُعاد التحميل فقط عند حدوث توقيع أو تعديل فعلي (فحص خفيف كل 15 ثانية)
     const schedule = () => {
       if (reloadTimer.current) clearTimeout(reloadTimer.current);
       reloadTimer.current = setTimeout(() => void load(), 600);
@@ -73,39 +114,18 @@ export default function DashboardPage() {
       .on("postgres_changes", { event: "*", schema: "public", table: "contracts" }, schedule)
       .on("postgres_changes", { event: "*", schema: "public", table: "employees" }, schedule)
       .subscribe((s) => setLive(s === "SUBSCRIBED"));
-    const poll = setInterval(() => void load(), 60_000);
     return () => {
       supabase.removeChannel(ch);
-      clearInterval(poll);
     };
   }, [supabase, load]);
 
   const stats = useMemo(() => {
-    const total = rows.length;
-    const signed = rows.filter((r) => r.is_signed).length;
-    const byRole = new Map<string, { name: string; total: number; signed: number }>();
-    rows.forEach((r) => {
-      const k = r.role_id ?? "none";
-      const v = byRole.get(k) ?? { name: r.role_name ?? "بدون وظيفة", total: 0, signed: 0 };
-      v.total++;
-      if (r.is_signed) v.signed++;
-      byRole.set(k, v);
-    });
-    return { total, signed, pending: total - signed, pct: total ? Math.round((signed / total) * 100) : 0, byRole: [...byRole.values()] };
-  }, [rows]);
+    const t = srvStats?.total ?? 0;
+    const signed = srvStats?.signed ?? 0;
+    return { total: t, signed, pending: t - signed, pct: t ? Math.round((signed / t) * 100) : 0, byRole: srvStats?.by_role ?? [] };
+  }, [srvStats]);
 
-  const filtered = useMemo(() => {
-    const term = q.trim();
-    return rows.filter((r) => {
-      if (roleFilter !== "all" && (r.role_id ?? "none") !== roleFilter) return false;
-      if (status === "signed" && !r.is_signed) return false;
-      if (status === "pending" && r.is_signed) return false;
-      if (term && !r.full_name.includes(term) && !r.national_id.includes(term) && !(r.phone ?? "").includes(term) && !(r.email ?? "").includes(term.toLowerCase())) return false;
-      return true;
-    });
-  }, [rows, q, roleFilter, status]);
-
-  const pendingFiltered = filtered.filter((r) => !r.is_signed);
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const remind = async (r: EmployeeStatusRow) => {
     setBusy(r.id);
@@ -120,29 +140,28 @@ export default function DashboardPage() {
     }
   };
 
+  // التذكير الجماعي يُرسل في الخلفية من الخادم (لا يلزم إبقاء الصفحة مفتوحة)
   const remindAll = async () => {
-    if (!pendingFiltered.length) return;
+    if (!pendingCount) return;
     const ok0 = await confirmDialog({
       title: "تأكيد إرسال التذكير",
-      message: `سيتم إرسال تذكير عبر بوابة واتساب إلى ${pendingFiltered.length} موظف.`,
+      message: `سيتم إرسال تذكير عبر بوابة واتساب إلى ${pendingCount} موظف في الخلفية (رسالة كل ثانية تقريباً).`,
       confirmText: "نعم، أرسل",
     });
     if (!ok0) return;
-    setBulk({ done: 0, total: pendingFiltered.length });
-    let ok = 0;
-    for (let i = 0; i < pendingFiltered.length; i++) {
-      try {
-        await sendReminder(settings, pendingFiltered[i]);
-        ok++;
-      } catch {
-        /* يستمر */
-      }
-      setBulk({ done: i + 1, total: pendingFiltered.length });
-      await new Promise((r) => setTimeout(r, 700)); // تجنب تجاوز حدود البوابة
+    setBulk({ done: 0, total: pendingCount });
+    try {
+      const r = await getJson<{ queued: number }>("/api/admin/reminders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ q: qDebounced, role: roleFilter }),
+      });
+      toast(`تمت جدولة ${r.queued} تذكير، وستُرسل خلال ${Math.ceil(r.queued / 60)} دقيقة تقريباً`);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBulk(null);
     }
-    setBulk(null);
-    toast(`تم إرسال ${ok} من ${pendingFiltered.length} تذكير`);
-    void load();
   };
 
   const copyLink = async (r: EmployeeStatusRow) => {
@@ -151,8 +170,16 @@ export default function DashboardPage() {
   };
 
   const exportExcel = async () => {
+    setExporting(true);
+    let all: EmployeeStatusRow[];
+    try {
+      all = (await getJson<{ rows: EmployeeStatusRow[] }>(`/api/admin/tracking?${filterQs}&export=1`)).rows;
+    } catch (e) {
+      setExporting(false);
+      return toast((e as Error).message, "error");
+    }
     const XLSX = await import("xlsx");
-    const data = filtered.map((r) => ({
+    const data = all.map((r) => ({
       الاسم: r.full_name,
       "رقم الهوية": r.national_id,
       "رقم الجوال": displayPhone(r.phone ?? "", cc),
@@ -168,6 +195,7 @@ export default function DashboardPage() {
     wb.Workbook = { Views: [{ RTL: true }] };
     XLSX.utils.book_append_sheet(wb, ws, "حالة التوقيع");
     XLSX.writeFile(wb, `حالة توقيع العقود - ${settings.contract_year}.xlsx`);
+    setExporting(false);
   };
 
   return (
@@ -186,8 +214,8 @@ export default function DashboardPage() {
             >
               <Radio className={cn("size-3.5", live && "animate-pulse")} /> {live ? "مباشر" : "غير متصل"}
             </span>
-            <button className="btn-outline" onClick={exportExcel} disabled={!rows.length}>
-              <FileSpreadsheet className="size-4" /> تصدير Excel
+            <button className="btn-outline" onClick={exportExcel} disabled={!total || exporting}>
+              {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />} تصدير Excel
             </button>
           </>
         }
@@ -264,12 +292,13 @@ export default function DashboardPage() {
         </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
           <span>
-            عرض {filtered.length} من {rows.length}
+            {total ? `عرض ${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, total)} من ${total}` : "لا نتائج"}
+            {total !== stats.total && ` (الإجمالي ${stats.total})`}
           </span>
-          {settings.whatsapp_enabled && pendingFiltered.length > 0 && (
+          {settings.whatsapp_enabled && status !== "signed" && pendingCount > 0 && (
             <button className="btn-whatsapp px-3 py-1.5 text-xs" onClick={remindAll} disabled={Boolean(bulk)}>
               {bulk ? <Loader2 className="size-3.5 animate-spin" /> : <WhatsAppIcon className="size-3.5" />}
-              {bulk ? `جارٍ الإرسال ${bulk.done}/${bulk.total}` : `تذكير جميع من لم يوقّع (${pendingFiltered.length})`}
+              {bulk ? "جارٍ الجدولة…" : `تذكير جميع من لم يوقّع (${pendingCount})`}
             </button>
           )}
         </div>
@@ -281,9 +310,9 @@ export default function DashboardPage() {
           <div className="flex items-center justify-center gap-2 p-10 text-gray-500">
             <Loader2 className="size-5 animate-spin" /> جارٍ التحميل…
           </div>
-        ) : filtered.length === 0 ? (
+        ) : rows.length === 0 ? (
           <div className="p-10 text-center text-sm text-gray-500">
-            {rows.length === 0 ? "لا يوجد موظفون بعد — ابدأ برفع ملف Excel من صفحة الموظفين." : "لا توجد نتائج مطابقة."}
+            {stats.total === 0 ? "لا يوجد موظفون بعد — ابدأ برفع ملف Excel من صفحة الموظفين." : "لا توجد نتائج مطابقة."}
           </div>
         ) : (
           <>
@@ -300,7 +329,7 @@ export default function DashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filtered.map((r) => (
+                {rows.map((r) => (
                   <tr key={r.id} className="hover:bg-gray-50/60">
                     <td className="px-4 py-3 font-medium text-gray-900">{r.full_name}</td>
                     <td className="px-4 py-3 tabular-nums text-gray-600">{r.national_id}</td>
@@ -320,7 +349,7 @@ export default function DashboardPage() {
             </table>
             {/* الجوال */}
             <ul className="divide-y divide-gray-100 md:hidden">
-              {filtered.map((r) => (
+              {rows.map((r) => (
                 <li key={r.id} className="p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -337,6 +366,19 @@ export default function DashboardPage() {
                 </li>
               ))}
             </ul>
+            {pages > 1 && (
+              <div className="flex items-center justify-between gap-2 border-t border-gray-100 p-3 text-sm">
+                <button className="btn-outline px-3 py-1.5 text-xs" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+                  السابق
+                </button>
+                <span className="text-xs text-gray-500">
+                  صفحة {page} من {pages}
+                </span>
+                <button className="btn-outline px-3 py-1.5 text-xs" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>
+                  التالي
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>
