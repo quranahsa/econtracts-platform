@@ -1,6 +1,8 @@
-import { errorJson, isUuid, json, loadSettings, newSecret, sha256 } from "@/lib/server-data";
+import { randomUUID } from "node:crypto";
+import { errorJson, isUuid, json, loadRoleWithTemplate, loadSettings, newSecret, sha256 } from "@/lib/server-data";
 import { getServiceSupabase } from "@/lib/supabase/server";
 import { BUCKET_SIGNED } from "@/lib/types";
+import { directPutUrl } from "@/lib/storage/server";
 import {
   contractFileName,
   isIqama,
@@ -63,28 +65,21 @@ export async function POST(req: Request) {
       .eq("national_id", nationalId)
       .maybeSingle();
 
-    // هوية غير مسجلة لدى الإدارة (أو سجّلت ذاتياً ولم يُعتمد لها عقد بعد): العقد يحتاج اعتماد الإدارة
+    // عقود الموظف الموقّعة في استعلام واحد (بدل استعلامين منفصلين)
     let needsApproval = !emp;
-    if (emp && emp.source === "self") {
-      const { count } = await sb
-        .from("contracts")
-        .select("id", { count: "exact", head: true })
-        .eq("employee_id", emp.id)
-        .eq("status", "signed")
-        .eq("approval_status", "approved");
-      needsApproval = !count;
-    }
-
     let roleId: string | undefined = undefined;
     if (emp) {
-      const { data: already } = await sb
+      const { data: signed } = await sb
         .from("contracts")
-        .select("id")
+        .select("contract_year,approval_status")
         .eq("employee_id", emp.id)
-        .eq("contract_year", settings.contract_year)
-        .eq("status", "signed")
-        .maybeSingle();
-      if (already) return errorJson("تم توقيع عقدك لهذا العام مسبقاً", 409, { already_signed: true });
+        .eq("status", "signed");
+      const rows = (signed ?? []) as Array<{ contract_year: number; approval_status: string }>;
+      if (rows.some((c) => c.contract_year === settings.contract_year)) {
+        return errorJson("تم توقيع عقدك لهذا العام مسبقاً", 409, { already_signed: true });
+      }
+      // هوية سجّلت ذاتياً ولم يُعتمد لها عقد بعد: العقد يحتاج اعتماد الإدارة
+      if (emp.source === "self") needsApproval = !rows.some((c) => c.approval_status === "approved");
       // الموظف المسجل يؤكد بياناته المعروضة أو يعدّلها، والتعديلات تُحفظ في سجله
       roleId = emp.role_id ?? (isUuid(b.role_id) ? b.role_id : undefined);
     } else {
@@ -96,11 +91,7 @@ export async function POST(req: Request) {
     }
     if (!roleId) return errorJson("يرجى اختيار الوظيفة");
 
-    const { data: role } = await sb
-      .from("job_roles")
-      .select("id,name,folder_name,slug,is_active")
-      .eq("id", roleId)
-      .maybeSingle();
+    const role = await loadRoleWithTemplate(roleId);
     if (!role || !role.is_active) return errorJson("الوظيفة غير متاحة");
     // رقم الإقامة (لا يبدأ بـ 1) لا يختار إلا وظيفة "متطوع غير سعودي"، ما لم تحددها الإدارة مسبقاً
     const roleChosenByEmployee = !emp?.role_id;
@@ -111,11 +102,7 @@ export async function POST(req: Request) {
       return errorJson("هذه الوظيفة مخصصة لحاملي رقم الإقامة");
     }
 
-    const { data: template } = await sb
-      .from("contract_templates")
-      .select("*")
-      .eq("role_id", role.id)
-      .maybeSingle();
+    const template = role.contract_templates;
     if (!template) return errorJson("لا يوجد عقد لهذه الوظيفة", 404);
     if (b.template_version && b.template_version !== template.updated_at) {
       return errorJson("تم تحديث نص العقد من قبل الإدارة، يرجى تحديث الصفحة ومراجعة العقد من جديد", 409);
@@ -154,9 +141,22 @@ export async function POST(req: Request) {
     const fileName = contractFileName(nameForFile, year);
     const secret = newSecret();
 
+    // معرّف العقد يُنشأ هنا لتُحسب مسارات الملفات قبل الإدخال (إدخال واحد بدل إدخال ثم تحديث)
+    const contractId = randomUUID();
+    const base = `${role.slug}/${year}/${contractId}`;
+    const paths = {
+      pdf: `${base}.pdf`,
+      image: `${base}.jpg`,
+      signature: `${base}-signature.png`,
+    };
+
     const { data: contract, error: cErr } = await sb
       .from("contracts")
       .insert({
+        id: contractId,
+        pdf_path: paths.pdf,
+        image_path: paths.image,
+        signature_path: paths.signature,
         employee_id: employee.id,
         role_id: role.id,
         template_id: template.id,
@@ -186,24 +186,15 @@ export async function POST(req: Request) {
       .single();
     if (cErr || !contract) return errorJson("تعذر إنشاء سجل العقد: " + (cErr?.message ?? ""), 500);
 
-    // مسارات التخزين لاتينية (قيود Supabase)، والتسمية العربية تُطبق عند التنزيل والتصدير
-    const base = `${role.slug}/${year}/${contract.id}`;
-    const paths = {
-      pdf: `${base}.pdf`,
-      image: `${base}.jpg`,
-      signature: `${base}-signature.png`,
-    };
-    const uploads: Record<string, { path: string; token: string }> = {};
+    // مسارات التخزين لاتينية، والتسمية العربية تُطبق عند التنزيل والتصدير
+    const uploads: Record<string, { path: string; token: string; direct_url?: string }> = {};
     for (const [k, path] of Object.entries(paths)) {
       const { data, error } = await sb.storage.from(BUCKET_SIGNED).createSignedUploadUrl(path, { upsert: true });
       if (error || !data) return errorJson("تعذر تجهيز رفع الملفات: " + (error?.message ?? ""), 500);
-      uploads[k] = { path, token: data.token };
+      // رفع مباشر إلى الـ Bucket إن كان مفعّلاً (والرابط العادي احتياطي)
+      const direct = await directPutUrl(BUCKET_SIGNED, path).catch(() => null);
+      uploads[k] = { path, token: data.token, ...(direct ? { direct_url: direct } : {}) };
     }
-    await sb
-      .from("contracts")
-      .update({ pdf_path: paths.pdf, image_path: paths.image, signature_path: paths.signature })
-      .eq("id", contract.id);
-
     return json({
       contract_id: contract.id,
       secret,

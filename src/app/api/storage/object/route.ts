@@ -1,6 +1,7 @@
 import { requireAdmin } from "@/lib/supabase/server";
 import { errorJson, json } from "@/lib/server-data";
-import { getObject, putObject, validPath, verifyObjectToken } from "@/lib/storage/server";
+import { directGetUrl, getObject, putObject, validPath, verifyObjectToken } from "@/lib/storage/server";
+import { toWebp } from "@/lib/image";
 
 const MAX_UPLOAD = 30 * 1024 * 1024; // 30MB
 
@@ -8,6 +9,9 @@ const MAX_UPLOAD = 30 * 1024 * 1024; // 30MB
 export async function GET(req: Request) {
   const t = await verifyObjectToken(new URL(req.url).searchParams.get("t") ?? "");
   if (!t || t.op !== "get") return errorJson("الرابط غير صالح أو منتهي الصلاحية", 403);
+  // تحميل مباشر من الـ Bucket/CDN (إن فُعّل) بدل مرور الملف عبر ذاكرة الخادم
+  const direct = await directGetUrl(t.b, t.p, 300, t.dl).catch(() => null);
+  if (direct) return Response.redirect(direct, 302);
   const o = await getObject(t.b, t.p);
   if (!o) return errorJson("الملف غير موجود", 404);
   const headers: Record<string, string> = {
@@ -42,10 +46,16 @@ export async function PUT(req: Request) {
   }
   const len = Number(req.headers.get("content-length") ?? 0);
   if (len > MAX_UPLOAD) return errorJson("حجم الملف كبير جداً", 413);
-  const body = new Uint8Array(await req.arrayBuffer());
+  let body: Uint8Array = new Uint8Array(await req.arrayBuffer());
   if (body.byteLength > MAX_UPLOAD) return errorJson("حجم الملف كبير جداً", 413);
+  let contentType = req.headers.get("content-type");
+  // صور القوالب والشعار: ضغط وتحويل إلى WebP قبل التخزين
+  if (bucket === "templates") {
+    const webp = await toWebp(body, contentType);
+    if (webp) ({ body, contentType } = webp);
+  }
   try {
-    await putObject(bucket, path, body, req.headers.get("content-type"));
+    await putObject(bucket, path, body, contentType);
   } catch (e) {
     return errorJson("تعذر حفظ الملف: " + (e as Error).message, 500);
   }

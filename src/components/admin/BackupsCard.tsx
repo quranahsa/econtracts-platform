@@ -1,0 +1,86 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import { DatabaseBackup, Download, Loader2 } from "lucide-react";
+import { toast } from "./toast";
+import { formatDateTime } from "@/lib/utils";
+
+interface Backup {
+  name: string;
+  size: number;
+  created_at: string;
+  url: string;
+}
+
+/** بطاقة النسخ الاحتياطية (صفحة الإعدادات) */
+export default function BackupsCard() {
+  const [list, setList] = useState<Backup[] | null>(null);
+  const [last, setLast] = useState<{ status: string; last_error: string | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch("/api/admin/backups", { cache: "no-store" });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      setList(j.backups);
+      setLast(j.last_job);
+    } catch (e) {
+      setList([]);
+      toast("تعذر تحميل النسخ الاحتياطية: " + (e as Error).message, "error");
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const runNow = async () => {
+    setBusy(true);
+    try {
+      const r = await fetch("/api/admin/backups", { method: "POST" });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
+      toast("بدأت النسخة الاحتياطية، ستظهر هنا خلال دقيقة", "success");
+      setTimeout(() => void load(), 30_000);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card mb-4 space-y-3 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 font-bold">
+          <DatabaseBackup className="size-5 text-brand-600" /> النسخ الاحتياطية
+        </h2>
+        <button className="btn-outline px-3 py-1.5 text-xs" onClick={runNow} disabled={busy}>
+          {busy && <Loader2 className="size-3.5 animate-spin" />} نسخة احتياطية الآن
+        </button>
+      </div>
+      <p className="text-xs text-gray-500">
+        نسخة كاملة لقاعدة البيانات تلقائياً كل يوم الساعة 3 فجراً، وتُحفظ آخر 14 يوماً في مساحة التخزين.
+      </p>
+      {last?.status === "failed" && (
+        <p className="rounded-lg bg-red-50 p-2 text-xs text-red-700">فشلت آخر نسخة: {last.last_error}</p>
+      )}
+      {list === null ? (
+        <Loader2 className="size-4 animate-spin text-gray-400" />
+      ) : list.length === 0 ? (
+        <p className="text-sm text-gray-500">لا توجد نسخ بعد.</p>
+      ) : (
+        <ul className="max-h-60 divide-y overflow-auto rounded-lg border text-sm">
+          {list.map((b) => (
+            <li key={b.name} className="flex items-center justify-between gap-2 p-2.5">
+              <span>
+                {formatDateTime(b.created_at)} · <span className="text-gray-500">{(b.size / 1048576).toFixed(1)} MB</span>
+              </span>
+              <a className="btn-ghost px-2 py-1 text-xs" href={b.url}>
+                <Download className="size-3.5" /> تنزيل
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

@@ -1,8 +1,18 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  HeadBucketCommand,
+  HeadObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { SignJWT, jwtVerify } from "jose";
 import { query } from "@/lib/db/sql";
+import { cached } from "@/lib/cache";
 
 /**
  * تخزين الملفات (العقود الموقعة، الكليشة، الشعار)
@@ -11,7 +21,7 @@ import { query } from "@/lib/db/sql";
  * الوصول للملفات يتم دائماً عبر روابط موقعة مؤقتة من المنصة نفسها (/api/storage/object)
  */
 
-export const BUCKETS = new Set(["templates", "signed-contracts"]);
+export const BUCKETS = new Set(["templates", "signed-contracts", "backups"]);
 
 const g = globalThis as unknown as { __ecS3?: S3Client | null };
 
@@ -27,6 +37,10 @@ function s3(): S3Client | null {
             region: process.env.S3_REGION || "auto",
             credentials: { accessKeyId, secretAccessKey },
             forcePathStyle: process.env.S3_FORCE_PATH_STYLE !== "false",
+            // Timeout + Retry: لا ينتظر أي طلب للتخزين أكثر من 20 ثانية، ويُعاد تلقائياً حتى 3 مرات عند الفشل المؤقت
+            maxAttempts: 3,
+            retryMode: "adaptive",
+            requestHandler: { connectionTimeout: 5_000, requestTimeout: 20_000 },
           })
         : null;
   }
@@ -35,6 +49,77 @@ function s3(): S3Client | null {
 
 export function storageDriver(): "s3" | "database" {
   return s3() ? "s3" : "database";
+}
+
+/** فحص الوصول إلى التخزين (لصفحة Health check) */
+export async function pingStorage(): Promise<void> {
+  const client = s3();
+  if (!client) {
+    await query("select 1 from storage_objects limit 1");
+    return;
+  }
+  await client.send(new HeadBucketCommand({ Bucket: process.env.S3_BUCKET }), { abortSignal: AbortSignal.timeout(5_000) });
+}
+
+/**
+ * رابط مباشر مؤقت للملف من الـ Bucket/CDN (S3 presigned URL) بدل تمريره عبر خادم المنصة.
+ * يُفعَّل بـ S3_DIRECT_DOWNLOADS=true (يتطلب أن يسمح الـ Bucket بالوصول من المتصفح/CORS).
+ */
+export async function directGetUrl(bucket: string, path: string, ttl: number, download?: string): Promise<string | null> {
+  const client = s3();
+  if (!client || process.env.S3_DIRECT_DOWNLOADS !== "true" || !validPath(bucket, path)) return null;
+  const url = await getSignedUrl(
+    client,
+    new GetObjectCommand({
+      Bucket: process.env.S3_BUCKET,
+      Key: await key(bucket, path),
+      ResponseContentDisposition: download
+        ? `attachment; filename="file"; filename*=UTF-8''${encodeURIComponent(download)}`
+        : undefined,
+    }),
+    { expiresIn: Math.min(Math.max(60, Math.floor(ttl)), 7 * 86400) },
+  );
+  const cdn = process.env.S3_PUBLIC_URL?.replace(/\/+$/, "");
+  if (!cdn) return url;
+  // نفس التوقيع عبر نطاق الـ CDN (إن كان يمرّر الطلب للـ Bucket كما هو)
+  const u = new URL(url);
+  return cdn + u.pathname + u.search;
+}
+
+/**
+ * رابط رفع مباشر إلى الـ Bucket (S3 presigned PUT): ملف العقد يذهب من جوال الموظف إلى التخزين مباشرة
+ * دون المرور بذاكرة الخادم. يُفعَّل بـ S3_DIRECT_UPLOADS=true (يتطلب CORS على الـ Bucket يسمح بـ PUT من نطاق المنصة).
+ */
+export async function directPutUrl(bucket: string, path: string, ttl = 2 * 60 * 60): Promise<string | null> {
+  const client = s3();
+  if (!client || process.env.S3_DIRECT_UPLOADS !== "true" || !validPath(bucket, path)) return null;
+  return getSignedUrl(client, new PutObjectCommand({ Bucket: process.env.S3_BUCKET, Key: await key(bucket, path) }), {
+    expiresIn: ttl,
+  });
+}
+
+/** قائمة الملفات تحت مجلد (للنسخ الاحتياطية) */
+export async function listObjects(bucket: string, dir: string): Promise<Array<{ path: string; size: number; modified: string }>> {
+  const client = s3();
+  if (!client) {
+    const rows = await query<{ path: string; size: number; updated_at: string }>(
+      `select path, size, updated_at from storage_objects where bucket = $1 and path like $2 order by path`,
+      [bucket, dir.replace(/[%_]/g, "\\$&") + "%"],
+    );
+    return rows.map((r) => ({ path: r.path, size: r.size, modified: r.updated_at }));
+  }
+  const prefix = await key(bucket, dir);
+  const strip = (await key(bucket, "")).length;
+  const out: Array<{ path: string; size: number; modified: string }> = [];
+  let token: string | undefined;
+  do {
+    const r = await client.send(new ListObjectsV2Command({ Bucket: process.env.S3_BUCKET, Prefix: prefix, ContinuationToken: token }));
+    for (const o of r.Contents ?? []) {
+      if (o.Key) out.push({ path: o.Key.slice(strip), size: o.Size ?? 0, modified: o.LastModified?.toISOString() ?? "" });
+    }
+    token = r.IsTruncated ? r.NextContinuationToken : undefined;
+  } while (token);
+  return out.sort((a, b) => a.path.localeCompare(b.path));
 }
 
 /**
@@ -109,6 +194,24 @@ export async function getObject(bucket: string, path: string): Promise<{ body: U
   return { body: new Uint8Array(rows[0].data), contentType: rows[0].content_type || "application/octet-stream" };
 }
 
+/** هل الملف موجود؟ (بدون تنزيله) */
+export async function objectExists(bucket: string, path: string): Promise<boolean> {
+  if (!validPath(bucket, path)) return false;
+  const client = s3();
+  if (client) {
+    try {
+      await client.send(new HeadObjectCommand({ Bucket: process.env.S3_BUCKET, Key: await key(bucket, path) }));
+      return true;
+    } catch (e) {
+      const err = e as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (err.name === "NotFound" || err.name === "NoSuchKey" || err.$metadata?.httpStatusCode === 404) return false;
+      throw e;
+    }
+  }
+  const r = await query(`select 1 from storage_objects where bucket = $1 and path = $2`, [bucket, path]);
+  return r.length > 0;
+}
+
 export async function deleteObjects(bucket: string, paths: string[]) {
   const list = paths.filter((p) => validPath(bucket, p));
   if (!list.length) return;
@@ -165,8 +268,11 @@ export async function verifyObjectToken(token: string): Promise<ObjectToken | nu
 /** رابط المنصة للروابط المرسلة خارجها (واتساب): من الإعدادات ثم متغير SITE_URL */
 async function siteOrigin(): Promise<string> {
   try {
-    const r = await query<{ public_base_url: string | null }>(`select public_base_url from app_settings where id = 1`);
-    if (r[0]?.public_base_url) return r[0].public_base_url.replace(/\/+$/, "");
+    const url = await cached("settings:public_base_url", { ttl: 60_000, tables: ["app_settings"] }, async () => {
+      const r = await query<{ public_base_url: string | null }>(`select public_base_url from app_settings where id = 1`);
+      return r[0]?.public_base_url ?? null;
+    });
+    if (url) return url.replace(/\/+$/, "");
   } catch {
     /* تجاهل */
   }

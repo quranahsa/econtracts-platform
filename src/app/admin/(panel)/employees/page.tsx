@@ -19,7 +19,7 @@ import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
 import Modal from "@/components/admin/Modal";
 import { confirmDialog } from "@/components/admin/confirm";
 import { toast } from "@/components/admin/toast";
-import { fetchAll, requestCompletion, sendEditLink } from "@/lib/admin-actions";
+import { requestCompletion, sendEditLink } from "@/lib/admin-actions";
 import { BUCKET_SIGNED, type JobRole } from "@/lib/types";
 import {
   cn,
@@ -117,27 +117,65 @@ export default function EmployeesPage() {
   const [editing, setEditing] = useState<Partial<Employee> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(async () => {
-    const [r, e] = await Promise.all([
-      supabase.from("job_roles").select("*").order("sort_order"),
-      fetchAll<Employee>((f, t) =>
-        supabase.from("employees").select("id,full_name,national_id,phone,email,national_address,role_id,source,invite_token").order("full_name").range(f, t),
-      )
-        .catch(() =>
-          // قبل تطبيق 006 (بدون عمود العنوان الوطني)
-          fetchAll<Employee>((f, t) =>
-            supabase.from("employees").select("id,full_name,national_id,phone,email,role_id,source,invite_token").order("full_name").range(f, t),
-          ),
-        )
-        .catch((err: Error) => {
-        toast("تعذر تحميل الموظفين: " + err.message, "error");
-        return [] as Employee[];
-      }),
-    ]);
-    setRoles((r.data as JobRole[]) ?? []);
-    setEmployees(e);
-    setLoading(false);
+  // Pagination: 20 موظفاً في كل صفحة من الخادم (البحث وفلتر النقص في الخادم أيضاً)
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalAll, setTotalAll] = useState(0);
+  const [incompleteCount, setIncompleteCount] = useState(0);
+  const [onlyIncomplete, setOnlyIncomplete] = useState(false);
+  const [qDebounced, setQDebounced] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setQDebounced(q), 350);
+    return () => clearTimeout(t);
+  }, [q]);
+  useEffect(() => setPage(1), [qDebounced, onlyIncomplete]);
+
+  useEffect(() => {
+    void supabase
+      .from("job_roles")
+      .select("*")
+      .order("sort_order")
+      .then((r) => setRoles((r.data as JobRole[]) ?? []));
   }, [supabase]);
+
+  const load = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams({ page: String(page), q: qDebounced, incomplete: onlyIncomplete ? "1" : "0" });
+      const r = await fetch(`/api/admin/employees?${qs}`, { credentials: "same-origin", cache: "no-store" });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      setEmployees(j.rows as Employee[]);
+      setTotal(j.total);
+      setTotalAll(j.total_all);
+      setIncompleteCount(j.incomplete);
+    } catch (err) {
+      toast("تعذر تحميل الموظفين: " + (err as Error).message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [page, qDebounced, onlyIncomplete]);
+
+  // بيانات الموظفين الموجودين مسبقاً لأرقام الهوية في ملف الاستيراد فقط (بدل تحميل القائمة كاملة)
+  const [existingByNid, setExistingByNid] = useState<Map<string, Employee>>(new Map());
+  useEffect(() => {
+    if (!parsed?.length) return;
+    let cancelled = false;
+    void (async () => {
+      const nids = [...new Set(parsed.filter((r) => !r.errors.length).map((r) => r.national_id))];
+      const map = new Map<string, Employee>();
+      for (let i = 0; i < nids.length; i += 500) {
+        const { data } = await supabase
+          .from("employees")
+          .select("id,full_name,national_id,phone,email,national_address,role_id,source,invite_token")
+          .in("national_id", nids.slice(i, i + 500));
+        ((data as Employee[]) ?? []).forEach((e) => map.set(e.national_id, e));
+      }
+      if (!cancelled) setExistingByNid(map);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [parsed, supabase]);
 
   useEffect(() => {
     void load();
@@ -236,7 +274,7 @@ export default function EmployeesPage() {
     if (!parsed) return null;
     const errs = parsed.filter((r) => r.errors.length).length;
     const newRoles = [...new Set(parsed.filter((r) => r.newRole && !r.errors.length).map((r) => r.role))];
-    const existing = new Set(employees.map((e) => e.national_id));
+    const existing = existingByNid;
     const valid = parsed.filter((r) => !r.errors.length);
     return {
       total: parsed.length,
@@ -246,7 +284,7 @@ export default function EmployeesPage() {
       valid: valid.length,
       updates: valid.filter((r) => existing.has(r.national_id)).length,
     };
-  }, [parsed, createRoles, employees]);
+  }, [parsed, createRoles, existingByNid]);
 
   const runImport = async () => {
     if (!parsed || !summary) return;
@@ -274,7 +312,7 @@ export default function EmployeesPage() {
         );
       }
       // دمج مع البيانات الموجودة: الخانة الفارغة في الملف لا تمسح قيمة محفوظة مسبقاً
-      const byNid = new Map(employees.map((e) => [e.national_id, e]));
+      const byNid = existingByNid;
       const valid = parsed
         .filter((r) => !r.errors.length)
         .map((r) => {
@@ -425,17 +463,9 @@ export default function EmployeesPage() {
     }
   };
 
-  const [onlyIncomplete, setOnlyIncomplete] = useState(false);
   const missingById = useMemo(() => new Map(employees.map((e) => [e.id, missingFields(e)])), [employees]);
-  const incompleteCount = useMemo(() => [...missingById.values()].filter((m) => m.length).length, [missingById]);
-  const list = useMemo(() => {
-    const t = q.trim();
-    return employees.filter(
-      (e) =>
-        (!onlyIncomplete || missingById.get(e.id)?.length) &&
-        (!t || e.full_name.includes(t) || e.national_id.includes(t) || (e.phone ?? "").includes(t)),
-    );
-  }, [employees, q, onlyIncomplete, missingById]);
+  const list = employees;
+  const pages = Math.max(1, Math.ceil(total / 20));
 
   return (
     <div>
@@ -578,7 +608,7 @@ export default function EmployeesPage() {
       <section className="card mt-4 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 p-3">
           <div className="flex flex-wrap items-center gap-2 px-1">
-            <h2 className="font-bold text-gray-900">القائمة ({employees.length})</h2>
+            <h2 className="font-bold text-gray-900">القائمة ({totalAll})</h2>
             {incompleteCount > 0 && (
               <button
                 type="button"
@@ -671,6 +701,19 @@ export default function EmployeesPage() {
             })}
             {!list.length && <li className="p-8 text-center text-sm text-gray-500">لا يوجد موظفون</li>}
           </ul>
+        )}
+        {pages > 1 && (
+          <div className="flex items-center justify-between gap-2 border-t border-gray-100 p-3 text-sm">
+            <button className="btn-outline px-3 py-1.5 text-xs" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+              السابق
+            </button>
+            <span className="text-xs text-gray-500">
+              صفحة {page} من {pages} · {total} نتيجة
+            </span>
+            <button className="btn-outline px-3 py-1.5 text-xs" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>
+              التالي
+            </button>
+          </div>
         )}
       </section>
 

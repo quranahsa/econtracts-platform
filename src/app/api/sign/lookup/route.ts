@@ -14,7 +14,9 @@ export async function POST(req: Request) {
     const settings = await loadSettings();
     const cc = settings.default_country_code;
 
-    let query = sb.from("employees").select("id,full_name,national_id,phone,email,role_id,national_address");
+    let query = sb
+      .from("employees")
+      .select("id,full_name,national_id,phone,email,role_id,national_address,job_roles(name)");
     let byToken = false;
     if (body.token && isUuid(body.token)) {
       query = query.eq("invite_token", body.token);
@@ -37,9 +39,8 @@ export async function POST(req: Request) {
     const current = (signedRows ?? []).find((c) => c.contract_year === settings.contract_year);
     const previous = (signedRows ?? []).find((c) => c.contract_year !== settings.contract_year);
 
-    const { data: role } = emp.role_id
-      ? await sb.from("job_roles").select("name").eq("id", emp.role_id).maybeSingle()
-      : { data: null };
+    // اسم الوظيفة يأتي مع الموظف في نفس الاستعلام (بدل استعلام إضافي لكل طلب)
+    const role = emp.job_roles as { name: string } | null;
 
     return json({
       found: true,
