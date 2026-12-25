@@ -2,6 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import AdminsCard from "@/components/admin/AdminsCard";
+import BackupsCard from "@/components/admin/BackupsCard";
 import { Building2, ImagePlus, Loader2, MessageCircle, Save, Send, ShieldCheck, Trash2 } from "lucide-react";
 import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
 import { toast } from "@/components/admin/toast";
@@ -432,6 +433,7 @@ export default function SettingsPage() {
         </div>
       </Section>
       <AdminsCard />
+      <BackupsCard />
       <p className="text-xs text-gray-500">
         نقل البيانات من المنصة القديمة (Supabase):{" "}
         <Link href="/admin/migrate" className="text-brand-600 underline">

@@ -382,7 +382,7 @@ export default function SignFlow() {
         secret: string;
         file_name: string;
         bucket: string;
-        uploads: Record<"pdf" | "image" | "signature", { path: string; token: string }>;
+        uploads: Record<"pdf" | "image" | "signature", { path: string; token: string; direct_url?: string }>;
       }>("/api/sign/prepare", {
         full_name: fullName,
         national_id: nationalId,
@@ -403,6 +403,13 @@ export default function SignFlow() {
       ];
       for (const [key, blob, type] of files) {
         const u = prep.uploads[key];
+        // رفع مباشر إلى التخزين (أسرع ولا يضغط الخادم)، وإن فشل يُرفع عبر المنصة
+        if (u.direct_url) {
+          const ok = await fetch(u.direct_url, { method: "PUT", body: blob, headers: { "Content-Type": type } })
+            .then((r) => r.ok)
+            .catch(() => false);
+          if (ok) continue;
+        }
         const { error } = await storage.uploadToSignedUrl(u.path, u.token, blob, { contentType: type, upsert: true });
         if (error) throw new Error("تعذر رفع ملف العقد، تحقق من اتصال الإنترنت وحاول مرة أخرى");
       }
@@ -860,11 +867,22 @@ export default function SignFlow() {
           <div
             className={cn(
               "mt-5 rounded-xl p-4 text-sm",
-              done.whatsapp.status === "sent" ? "bg-[#25D366]/10 text-[#128C7E]" : "bg-gray-50 text-gray-600",
+              done.whatsapp.status === "sent" || done.whatsapp.status === "queued"
+                ? "bg-[#25D366]/10 text-[#128C7E]"
+                : "bg-gray-50 text-gray-600",
             )}
           >
             {done.whatsapp.status === "sent" ? (
               <p className="font-semibold">✓ تم إرسال نسخة من العقد إلى واتساب على الرقم {employeeInfo.phone}</p>
+            ) : done.whatsapp.status === "queued" ? (
+              <>
+                <p className="font-semibold">✓ ستصلك نسخة من العقد على واتساب خلال دقائق على الرقم {employeeInfo.phone}</p>
+                {done.whatsapp.manual_url && (
+                  <a href={done.whatsapp.manual_url} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs underline">
+                    لم تصلك؟ أرسل الرابط لنفسك يدوياً
+                  </a>
+                )}
+              </>
             ) : (
               <>
                 <p>يمكنك إرسال رابط نسخة العقد إلى واتساب الخاص بك:</p>

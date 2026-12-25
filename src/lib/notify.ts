@@ -85,3 +85,102 @@ export const EDIT_LINK_MESSAGE =
 
 export const CONTRACT_REJECTED_MESSAGE =
   "مرحباً {{الاسم}}، نعتذر، لم تعتمد إدارة الموارد البشرية في {{الجهة}} العقد الذي وقّعته.{{سطر_السبب}}\nللاستفسار يرجى التواصل مع الموارد البشرية.";
+
+// ---------------------------------------------------------------------------
+// مهام الخلفية: إرسال نسخة العقد بعد التوقيع، والتذكير الجماعي
+// ---------------------------------------------------------------------------
+
+/** إرسال نسخة العقد الموقّع عبر بوابة واتساب (يُرمى خطأ عند الفشل ليُعاد لاحقاً من الطابور) */
+export async function deliverSignedContract(
+  sb: SupabaseClient,
+  settings: AppSettings,
+  contractId: string,
+  opts: { finalAttempt: boolean },
+): Promise<void> {
+  const { data: c } = await sb
+    .from("contracts")
+    .select("id,employee_id,full_name,phone,role_name,contract_year,file_name,pdf_path,image_path,status,whatsapp_status")
+    .eq("id", contractId)
+    .maybeSingle();
+  if (!c || c.status !== "signed" || c.whatsapp_status === "sent") return;
+  if (!settings.whatsapp_enabled || !settings.whatsapp_endpoint) {
+    await sb.from("contracts").update({ whatsapp_status: "manual" }).eq("id", c.id);
+    return;
+  }
+  const { fillVariables } = await import("./utils");
+  const { messageVars } = await import("./whatsapp");
+  const links = await contractLinks(sb, c);
+  const message = fillVariables(
+    settings.whatsapp_contract_message,
+    messageVars({ name: c.full_name, orgName: settings.org_name, role: c.role_name, year: c.contract_year, contractUrl: links.pdf }),
+    false,
+  );
+  const r = await notifyEmployee(sb, settings, {
+    employeeId: c.employee_id,
+    contractId: c.id,
+    phone: c.phone,
+    message,
+    name: c.full_name,
+    media: links,
+  });
+  if (r.ok) {
+    await sb.from("contracts").update({ whatsapp_status: "sent", whatsapp_error: null }).eq("id", c.id);
+    return;
+  }
+  await sb
+    .from("contracts")
+    .update({ whatsapp_status: opts.finalAttempt ? "failed" : "queued", whatsapp_error: (r.error ?? "").slice(0, 500) })
+    .eq("id", c.id);
+  throw new Error("WhatsApp send failed: " + (r.error ?? "").slice(0, 300));
+}
+
+/** تذكير موظف لم يوقّع (من التذكير الجماعي) */
+export async function remindEmployee(
+  sb: SupabaseClient,
+  settings: AppSettings,
+  employeeId: string,
+  base: string,
+): Promise<void> {
+  const { data: emp } = await sb
+    .from("employees")
+    .select("id,full_name,phone,invite_token,reminders_sent,job_roles(name)")
+    .eq("id", employeeId)
+    .maybeSingle();
+  if (!emp?.phone) return;
+  // وقّع بعد إضافة المهمة؟ لا داعي للتذكير
+  const { data: signed } = await sb
+    .from("contracts")
+    .select("id")
+    .eq("employee_id", emp.id)
+    .eq("contract_year", settings.contract_year)
+    .eq("status", "signed")
+    .limit(1);
+  if (signed?.length) return;
+  const { fillVariables } = await import("./utils");
+  const { messageVars } = await import("./whatsapp");
+  const signUrl = `${base}/sign?t=${emp.invite_token}`;
+  const message = fillVariables(
+    settings.whatsapp_reminder_message,
+    messageVars({
+      name: emp.full_name,
+      orgName: settings.org_name,
+      role: (emp.job_roles as { name?: string } | null)?.name ?? "",
+      year: settings.contract_year,
+      signUrl,
+    }),
+    false,
+  );
+  const r = await sendWhatsApp(settings, { phone: emp.phone, message, name: emp.full_name, kind: "invite", link: signUrl });
+  await sb.from("whatsapp_logs").insert({
+    employee_id: emp.id,
+    kind: "reminder",
+    channel: "api",
+    status: r.ok ? "sent" : "failed",
+    response: `${r.status} ${r.response}`.slice(0, 1000),
+  });
+  if (!r.ok) throw new Error("WhatsApp reminder failed: " + r.response.slice(0, 300));
+  await sb
+    .from("employees")
+    .update({ reminders_sent: (emp.reminders_sent ?? 0) + 1, last_reminded_at: new Date().toISOString() })
+    .eq("id", emp.id);
+}

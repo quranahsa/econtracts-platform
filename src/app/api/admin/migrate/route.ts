@@ -22,6 +22,7 @@ async function fetchTable(table: string): Promise<Record<string, unknown>[]> {
   const out: Record<string, unknown>[] = [];
   for (let from = 0; ; from += 1000) {
     const r = await fetch(`${url}/rest/v1/${table}?select=*`, {
+      signal: AbortSignal.timeout(30_000),
       headers: { ...headers, Range: `${from}-${from + 999}`, "Range-Unit": "items" },
       cache: "no-store",
     });
@@ -104,6 +105,7 @@ export async function POST(req: Request) {
         batch.map(async ([bucket, path]) => {
           try {
             const r = await fetch(`${url}/storage/v1/object/${bucket}/${path.split("/").map(encodeURIComponent).join("/")}`, {
+              signal: AbortSignal.timeout(60_000),
               headers,
               cache: "no-store",
             });

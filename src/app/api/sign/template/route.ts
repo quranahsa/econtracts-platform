@@ -1,5 +1,4 @@
-import { errorJson, isUuid, json, loadSettings, toPublicTemplate } from "@/lib/server-data";
-import { getServiceSupabase } from "@/lib/supabase/server";
+import { errorJson, isUuid, json, loadRoleWithTemplate, loadSettings, toPublicTemplate } from "@/lib/server-data";
 import type { ContractTemplate } from "@/lib/types";
 
 /** قالب العقد الخاص بالوظيفة المختارة */
@@ -7,10 +6,10 @@ export async function POST(req: Request) {
   try {
     const { role_id } = (await req.json().catch(() => ({}))) as { role_id?: string };
     if (!isUuid(role_id)) return errorJson("الوظيفة غير صحيحة");
-    const sb = getServiceSupabase();
-    const { data: role } = await sb.from("job_roles").select("id,name,is_active").eq("id", role_id).maybeSingle();
+    // استعلام واحد للوظيفة مع قالبها، محفوظ في الذاكرة ويُمسح فور تعديل القالب أو الوظيفة
+    const role = await loadRoleWithTemplate(role_id);
     if (!role || !role.is_active) return errorJson("الوظيفة غير متاحة", 404);
-    const { data: t } = await sb.from("contract_templates").select("*").eq("role_id", role_id).maybeSingle();
+    const t = role.contract_templates;
     if (!t) return errorJson("لم يتم إعداد عقد لهذه الوظيفة بعد، يرجى التواصل مع الموارد البشرية", 404);
     const tpl = t as ContractTemplate;
     if (tpl.mode === "pdf" && !tpl.pdf_page_paths?.length)

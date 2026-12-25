@@ -1,0 +1,33 @@
+import { query } from "@/lib/db/sql";
+import { enqueueMany } from "@/lib/jobs";
+import { requireAdmin } from "@/lib/supabase/server";
+import { baseUrl, errorJson, json, loadSettings } from "@/lib/server-data";
+import { trackingWhere } from "@/lib/tracking";
+
+/**
+ * التذكير الجماعي: بدل أن يرسل المتصفح مئات الطلبات واحداً تلو الآخر (ويجب أن تبقى الصفحة مفتوحة)،
+ * تُضاف المهام إلى الطابور وتُرسل في الخلفية بمعدل رسالة كل ثانية مع إعادة المحاولة عند الفشل.
+ */
+export async function POST(req: Request) {
+  if (!(await requireAdmin())) return errorJson("غير مصرح", 401);
+  try {
+    const b = (await req.json().catch(() => ({}))) as { q?: string; role?: string };
+    const settings = await loadSettings();
+    if (!settings.whatsapp_enabled || !settings.whatsapp_endpoint) return errorJson("بوابة واتساب غير مفعلة");
+    const params: unknown[] = [];
+    const where = trackingWhere({ q: b.q, role: b.role, status: "pending" }, params);
+    const rows = await query<{ id: string }>(
+      `select id from employee_status${where} and phone is not null order by full_name limit 20000`,
+      params,
+    );
+    const base = baseUrl(req, settings);
+    const n = await enqueueMany(
+      "whatsapp_reminder",
+      rows.map((r) => ({ employee_id: r.id, base_url: base })),
+      Number(process.env.WHATSAPP_BULK_SPACING_S ?? 1),
+    );
+    return json({ ok: true, queued: n });
+  } catch (e) {
+    return errorJson((e as Error).message, 500);
+  }
+}

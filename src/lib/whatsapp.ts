@@ -54,6 +54,49 @@ export async function sendWhatsApp(settings: AppSettings, p: WhatsAppPayload): P
   };
 }
 
+// ---------------------------------------------------------------------------
+// قاطع الدائرة (Circuit breaker): إذا تعطلت البوابة لا ننتظر 10 ثوانٍ في كل طلب،
+// بل نتوقف عن مراسلتها دقيقة كاملة بعد 5 إخفاقات متتالية، ويستمر التطبيق (التوقيع يعمل والرسائل تُعاد لاحقاً من الطابور)
+// ---------------------------------------------------------------------------
+const gb = globalThis as unknown as { __ecWaBreaker?: { failures: number; openUntil: number } };
+const breaker = (gb.__ecWaBreaker ??= { failures: 0, openUntil: 0 });
+const BREAKER_THRESHOLD = 5;
+const BREAKER_COOLDOWN_MS = 60_000;
+
+export function whatsappCircuit() {
+  return { open: breaker.openUntil > Date.now(), failures: breaker.failures };
+}
+
+const RETRYABLE = new Set([0, 408, 425, 429, 500, 502, 503, 504]);
+const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_ATTEMPTS = 3;
+
+/** طلب واحد للبوابة مع Timeout، وإعادة المحاولة (Retry) عند الأخطاء المؤقتة بتأخير متزايد */
+async function postWithRetry(endpoint: string, init: RequestInit): Promise<WhatsAppResult> {
+  if (breaker.openUntil > Date.now()) {
+    return { ok: false, status: 0, response: "بوابة واتساب متوقفة مؤقتاً (فشلت عدة مرات متتالية)، سيُعاد الإرسال لاحقاً" };
+  }
+  let last: WhatsAppResult = { ok: false, status: 0, response: "" };
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      const res = await fetch(endpoint, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), cache: "no-store" });
+      const text = (await res.text()).slice(0, 1000);
+      last = { ok: res.ok, status: res.status, response: text };
+    } catch (e) {
+      const timeout = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+      last = { ok: false, status: 0, response: timeout ? "انتهت مهلة الاتصال ببوابة واتساب" : e instanceof Error ? e.message : String(e) };
+    }
+    if (last.ok || !RETRYABLE.has(last.status) || attempt === MAX_ATTEMPTS) break;
+    await new Promise((r) => setTimeout(r, last.status === 429 ? 2_000 * attempt : 500 * 3 ** (attempt - 1)));
+  }
+  if (last.ok) breaker.failures = 0;
+  else if (RETRYABLE.has(last.status) && ++breaker.failures >= BREAKER_THRESHOLD) {
+    breaker.openUntil = Date.now() + BREAKER_COOLDOWN_MS;
+    breaker.failures = 0;
+  }
+  return last;
+}
+
 async function sendWhatsAppOnce(settings: AppSettings, p: WhatsAppPayload): Promise<WhatsAppResult> {
   if (!settings.whatsapp_endpoint) {
     return { ok: false, status: 0, response: "لم يتم ضبط رابط بوابة واتساب" };
@@ -122,17 +165,8 @@ async function sendWhatsAppOnce(settings: AppSettings, p: WhatsAppPayload): Prom
     init = { method: "POST", headers, body: JSON.stringify(body) };
   }
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
-  try {
-    const res = await fetch(endpoint, { ...init, signal: ctrl.signal, cache: "no-store" });
-    const text = (await res.text()).slice(0, 1000);
-    return { ok: res.ok, status: res.status, response: text };
-  } catch (e) {
-    return { ok: false, status: 0, response: e instanceof Error ? e.message : String(e) };
-  } finally {
-    clearTimeout(timer);
-  }
+  // نفس مفتاح منع التكرار في كل المحاولات، فلا تصل الرسالة مرتين إن نجحت محاولة سابقة دون رد
+  return postWithRetry(endpoint, init);
 }
 
 export function messageVars(p: {

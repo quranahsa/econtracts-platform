@@ -85,25 +85,41 @@ function browserStorage(bucket: string): StorageApi {
   };
 }
 
-/** بديل التحديث اللحظي: يستدعي الدوال المسجلة كل 15 ثانية وعند العودة للصفحة */
+/**
+ * بديل التحديث اللحظي: فحص خفيف كل 15 ثانية لبصمة الجداول المراقبة (/api/admin/changes)،
+ * ولا تُستدعى دوال إعادة التحميل إلا إذا تغيّرت البيانات فعلاً. يتوقف تماماً والصفحة في الخلفية.
+ */
 class PollChannel implements Channel {
   private cbs: Array<() => void> = [];
+  private tables = new Set<string>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  private last: string | null = null;
   private onVis = () => {
-    if (document.visibilityState === "visible") this.fire();
+    if (document.visibilityState === "visible") void this.check();
   };
-  on(_event: string, _filter: unknown, cb: () => void) {
+  on(_event: string, filter: unknown, cb: () => void) {
+    const t = (filter as { table?: string } | null)?.table;
+    if (t) this.tables.add(t);
     this.cbs.push(cb);
     return this;
   }
-  private fire() {
-    this.cbs.forEach((cb) => cb());
+  private async check() {
+    try {
+      const r = await fetch(`/api/admin/changes?t=${[...this.tables].join(",")}`, { credentials: "same-origin", cache: "no-store" });
+      if (!r.ok) return;
+      const { v } = (await r.json()) as { v: string };
+      if (this.last !== null && v !== this.last) this.cbs.forEach((cb) => cb());
+      this.last = v;
+    } catch {
+      /* الشبكة غير متاحة: نحاول في الدورة التالية */
+    }
   }
   subscribe(cb?: (status: string) => void) {
     if (cb) setTimeout(() => cb("SUBSCRIBED"), 0);
     if (!this.timer) {
+      void this.check();
       this.timer = setInterval(() => {
-        if (document.visibilityState === "visible") this.fire();
+        if (document.visibilityState === "visible") void this.check();
       }, 15_000);
       document.addEventListener("visibilitychange", this.onVis);
     }
