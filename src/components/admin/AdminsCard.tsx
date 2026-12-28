@@ -101,8 +101,8 @@ export default function AdminsCard() {
         ))}
       </ul>
       <form onSubmit={add} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-        <input className="input" type="email" dir="ltr" placeholder="البريد الإلكتروني" required value={email} onChange={(e) => setEmail(e.target.value)} />
-        <input className="input" type="password" dir="ltr" placeholder="كلمة المرور" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} />
+        <input className="input" type="email" dir="ltr" aria-label="البريد الإلكتروني للمشرف الجديد" placeholder="البريد الإلكتروني" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input className="input" type="password" dir="ltr" autoComplete="new-password" aria-label="كلمة مرور المشرف الجديد" placeholder="كلمة المرور" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} />
         <button className="btn-primary" disabled={busy}>
           {busy ? <Loader2 className="size-4 animate-spin" /> : <UserPlus className="size-4" />} إضافة
         </button>

@@ -536,14 +536,14 @@ export default function EmployeesPage() {
               <table className="w-full text-xs">
                 <thead className="sticky top-0 bg-gray-50 text-gray-500">
                   <tr>
-                    <th className="px-3 py-2 text-right">#</th>
-                    <th className="px-3 py-2 text-right">الاسم</th>
-                    <th className="px-3 py-2 text-right">الهوية</th>
-                    <th className="px-3 py-2 text-right">الجوال</th>
-                    {hasEmailCol && <th className="px-3 py-2 text-right">البريد</th>}
-                    {hasAddressCol && <th className="px-3 py-2 text-right">العنوان</th>}
-                    <th className="px-3 py-2 text-right">الوظيفة</th>
-                    <th className="px-3 py-2 text-right">الحالة</th>
+                    <th className="px-3 py-2 text-start">#</th>
+                    <th className="px-3 py-2 text-start">الاسم</th>
+                    <th className="px-3 py-2 text-start">الهوية</th>
+                    <th className="px-3 py-2 text-start">الجوال</th>
+                    {hasEmailCol && <th className="px-3 py-2 text-start">البريد</th>}
+                    {hasAddressCol && <th className="px-3 py-2 text-start">العنوان</th>}
+                    <th className="px-3 py-2 text-start">الوظيفة</th>
+                    <th className="px-3 py-2 text-start">الحالة</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -567,7 +567,7 @@ export default function EmployeesPage() {
                       )}
                       <td className="px-3 py-1.5">
                         {r.role}
-                        {r.newRole && <span className="mr-1 text-amber-600">(جديدة)</span>}
+                        {r.newRole && <span className="ms-1 text-amber-600">(جديدة)</span>}
                       </td>
                       <td className="px-3 py-1.5">
                         {r.errors.length ? (
@@ -623,8 +623,8 @@ export default function EmployeesPage() {
             )}
           </div>
           <div className="relative w-full sm:w-72">
-            <Search className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" />
-            <input className="input pr-9" placeholder="بحث بالاسم أو الهوية" value={q} onChange={(e) => setQ(e.target.value)} />
+            <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" />
+            <input className="input ps-9" aria-label="بحث بالاسم أو الهوية" placeholder="بحث بالاسم أو الهوية" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         </div>
         {loading ? (
@@ -664,7 +664,7 @@ export default function EmployeesPage() {
                       </>
                     )}
                     {roleById.get(e.role_id ?? "")?.name ?? "بدون وظيفة"}
-                    {e.source === "self" && <span className="mr-1 text-amber-600">(سجّل ذاتياً)</span>}
+                    {e.source === "self" && <span className="ms-1 text-amber-600">(سجّل ذاتياً)</span>}
                   </p>
                   {missing.length > 0 && <p className="mt-0.5 text-xs font-medium text-amber-700">ناقص: {missing.join("، ")}</p>}
                 </div>
@@ -721,24 +721,24 @@ export default function EmployeesPage() {
         <Modal title={editing.id ? "تعديل بيانات موظف" : "إضافة موظف"} onClose={() => setEditing(null)}>
           <div className="space-y-3">
             <div>
-              <label className="label">الاسم الثلاثي</label>
-              <input className="input" value={editing.full_name ?? ""} onChange={(e) => setEditing({ ...editing, full_name: e.target.value })} />
+              <label className="label" htmlFor="employee-field-1">الاسم الثلاثي</label>
+              <input id="employee-field-1" className="input" value={editing.full_name ?? ""} onChange={(e) => setEditing({ ...editing, full_name: e.target.value })} />
             </div>
             <div>
-              <label className="label">رقم الهوية / الإقامة</label>
-              <input className="input" dir="ltr" inputMode="numeric" value={editing.national_id ?? ""} onChange={(e) => setEditing({ ...editing, national_id: e.target.value })} />
+              <label className="label" htmlFor="employee-field-2">رقم الهوية / الإقامة</label>
+              <input id="employee-field-2" className="input" dir="ltr" inputMode="numeric" value={editing.national_id ?? ""} onChange={(e) => setEditing({ ...editing, national_id: e.target.value })} />
             </div>
             <div>
-              <label className="label">رقم الجوال</label>
-              <input className="input" dir="ltr" inputMode="tel" placeholder="05XXXXXXXX" value={editing.phone ?? ""} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} />
+              <label className="label" htmlFor="employee-field-3">رقم الجوال</label>
+              <input id="employee-field-3" className="input" dir="ltr" inputMode="tel" placeholder="05XXXXXXXX" value={editing.phone ?? ""} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} />
             </div>
             <div>
-              <label className="label">البريد الإلكتروني</label>
-              <input className="input" dir="ltr" type="email" inputMode="email" placeholder="name@example.com" value={editing.email ?? ""} onChange={(e) => setEditing({ ...editing, email: e.target.value })} />
+              <label className="label" htmlFor="employee-field-4">البريد الإلكتروني</label>
+              <input id="employee-field-4" className="input" dir="ltr" type="email" inputMode="email" placeholder="name@example.com" value={editing.email ?? ""} onChange={(e) => setEditing({ ...editing, email: e.target.value })} />
             </div>
             <div>
-              <label className="label">العنوان الوطني المختصر</label>
-              <input
+              <label className="label" htmlFor="employee-field-5">العنوان الوطني المختصر</label>
+              <input id="employee-field-5"
                 className="input uppercase tracking-widest"
                 dir="ltr"
                 maxLength={9}
@@ -748,8 +748,8 @@ export default function EmployeesPage() {
               />
             </div>
             <div>
-              <label className="label">الوظيفة</label>
-              <select className="input" value={editing.role_id ?? ""} onChange={(e) => setEditing({ ...editing, role_id: e.target.value })}>
+              <label className="label" htmlFor="employee-field-6">الوظيفة</label>
+              <select id="employee-field-6" className="input" value={editing.role_id ?? ""} onChange={(e) => setEditing({ ...editing, role_id: e.target.value })}>
                 <option value="">اختر…</option>
                 {roles.map((r) => (
                   <option key={r.id} value={r.id}>

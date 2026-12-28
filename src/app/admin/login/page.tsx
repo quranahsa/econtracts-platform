@@ -58,11 +58,11 @@ export default function LoginPage() {
             {setup ? "أنشئ حساب المشرف الأول للمنصة" : "سجّل الدخول للمتابعة"}
           </p>
         </div>
-        <label className="label">البريد الإلكتروني</label>
-        <input className="input" type="email" dir="ltr" required value={email} onChange={(e) => setEmail(e.target.value)} />
-        <label className="label mt-4">كلمة المرور</label>
-        <input className="input" type="password" dir="ltr" required minLength={setup ? 8 : undefined} value={password} onChange={(e) => setPassword(e.target.value)} />
-        {error && <p className="mt-3 rounded-lg bg-red-50 p-2.5 text-sm text-red-700">{error}</p>}
+        <label className="label" htmlFor="login-email">البريد الإلكتروني</label>
+        <input id="login-email" autoComplete="username" className="input" type="email" dir="ltr" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <label className="label mt-4" htmlFor="login-password">كلمة المرور</label>
+        <input id="login-password" autoComplete={setup ? "new-password" : "current-password"} className="input" type="password" dir="ltr" required minLength={setup ? 8 : undefined} value={password} onChange={(e) => setPassword(e.target.value)} />
+        {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-2.5 text-sm text-red-700">{error}</p>}
         <button className="btn-primary mt-6 w-full py-3" disabled={loading}>
           {loading ? <Loader2 className="size-5 animate-spin" /> : <Lock className="size-4" />}
           {setup ? "إنشاء الحساب والدخول" : "تسجيل الدخول"}

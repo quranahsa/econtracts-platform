@@ -79,7 +79,7 @@ export default function MigratePage() {
     <div>
       <PageHeader title="نقل البيانات من Supabase" subtitle="خطوة لمرة واحدة لنقل الموظفين والعقود والملفات إلى CranL" />
       <section className="card space-y-4 p-5">
-        <ol className="list-decimal space-y-1 pr-5 text-sm text-gray-600">
+        <ol className="list-decimal space-y-1 ps-5 text-sm text-gray-600">
           <li>شغّل مشروع Supabase إن كان موقوفاً (Restore project).</li>
           <li>
             أضف مؤقتاً في متغيرات التطبيق على CranL: <code dir="ltr">SUPABASE_URL</code> و{" "}
@@ -108,7 +108,7 @@ export default function MigratePage() {
             الملفات: {files.done} / {files.total}
             <div className="mt-1 h-2 overflow-hidden rounded bg-gray-100">
               <div
-                className="h-full bg-brand-600 transition-all"
+                className="h-full bg-brand-600 transition-[width]"
                 style={{ width: `${files.total ? (files.done / files.total) * 100 : 100}%` }}
               />
             </div>

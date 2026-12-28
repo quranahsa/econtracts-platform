@@ -129,8 +129,11 @@ export default function RichEditor({ value, onChange, fontSize = 15 }: Props) {
         ref={ref}
         dir="rtl"
         contentEditable
+        role="textbox"
+        aria-multiline="true"
+        aria-label="محرر نص العقد"
         suppressContentEditableWarning
-        className="rich-content min-h-[420px] bg-white px-5 py-4 text-gray-900 outline-none"
+        className="rich-content min-h-[420px] bg-white px-5 py-4 text-gray-900 outline-brand-500 focus-visible:outline-2 focus-visible:-outline-offset-2"
         style={{ fontSize }}
         onInput={emit}
         onBlur={() => {

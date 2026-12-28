@@ -121,11 +121,12 @@ export default function EditByLink({ token, config }: { token: string; config: P
 
   const field = (k: "full_name" | "phone" | "email", label: string, extra: React.InputHTMLAttributes<HTMLInputElement>) => (
     <div>
-      <label className="label">
+      <label className="label" htmlFor={`edit-link-${k}`}>
         {label}
-        <span className="mr-0.5 text-red-500">*</span>
+        <span className="ms-0.5 text-red-500" aria-hidden="true">*</span>
       </label>
       <input
+        id={`edit-link-${k}`}
         className="input"
         value={v[k]}
         onChange={(e) => {

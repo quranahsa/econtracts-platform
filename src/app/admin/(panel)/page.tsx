@@ -212,7 +212,7 @@ export default function DashboardPage() {
               )}
               title="التحديث اللحظي"
             >
-              <Radio className={cn("size-3.5", live && "animate-pulse")} /> {live ? "مباشر" : "غير متصل"}
+              <Radio className={cn("size-3.5", live && "motion-safe:animate-pulse")} /> {live ? "مباشر" : "غير متصل"}
             </span>
             <button className="btn-outline" onClick={exportExcel} disabled={!total || exporting}>
               {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />} تصدير Excel
@@ -230,7 +230,7 @@ export default function DashboardPage() {
           <p className="text-xs font-medium text-gray-500">نسبة الإنجاز</p>
           <p className="mt-1 text-2xl font-bold text-brand-700">{stats.pct}%</p>
           <div className="mt-2 h-2 overflow-hidden rounded-full bg-gray-100">
-            <div className="h-full rounded-full bg-gradient-to-l from-brand-500 to-brand-700 transition-all" style={{ width: `${stats.pct}%` }} />
+            <div className="h-full rounded-full bg-gradient-to-l from-brand-500 to-brand-700 transition-[width]" style={{ width: `${stats.pct}%` }} />
           </div>
         </div>
       </div>
@@ -260,8 +260,8 @@ export default function DashboardPage() {
       <div className="card mt-4 p-3">
         <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto]">
           <div className="relative">
-            <Search className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" />
-            <input className="input pr-9" placeholder="بحث بالاسم أو الهوية أو الجوال أو البريد" value={q} onChange={(e) => setQ(e.target.value)} />
+            <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" />
+            <input className="input ps-9" aria-label="بحث بالاسم أو الهوية أو الجوال أو البريد" placeholder="بحث بالاسم أو الهوية أو الجوال أو البريد" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <select className="input sm:w-44" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
             <option value="all">كل الوظائف</option>
@@ -320,12 +320,12 @@ export default function DashboardPage() {
             <table className="hidden w-full text-sm md:table">
               <thead className="bg-gray-50 text-xs text-gray-500">
                 <tr>
-                  <th className="px-4 py-3 text-right font-semibold">الموظف</th>
-                  <th className="px-4 py-3 text-right font-semibold">الهوية</th>
-                  <th className="px-4 py-3 text-right font-semibold">الجوال</th>
-                  <th className="px-4 py-3 text-right font-semibold">الوظيفة</th>
-                  <th className="px-4 py-3 text-right font-semibold">الحالة</th>
-                  <th className="px-4 py-3 text-left font-semibold">إجراءات</th>
+                  <th className="px-4 py-3 text-start font-semibold">الموظف</th>
+                  <th className="px-4 py-3 text-start font-semibold">الهوية</th>
+                  <th className="px-4 py-3 text-start font-semibold">الجوال</th>
+                  <th className="px-4 py-3 text-start font-semibold">الوظيفة</th>
+                  <th className="px-4 py-3 text-start font-semibold">الحالة</th>
+                  <th className="px-4 py-3 text-end font-semibold">إجراءات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -439,10 +439,12 @@ export default function DashboardPage() {
 function StatusBadge({ row }: { row: EmployeeStatusRow }) {
   return row.is_signed ? (
     <span className="badge bg-brand-50 text-brand-700" title={formatDateTime(row.signed_at)}>
-      تم التوقيع ✅
+      <CheckCircle2 className="size-3.5" aria-hidden="true" /> تم التوقيع
     </span>
   ) : (
-    <span className="badge bg-amber-50 text-amber-700">بانتظار التوقيع ⏳</span>
+    <span className="badge bg-amber-50 text-amber-700">
+      <Clock className="size-3.5" aria-hidden="true" /> بانتظار التوقيع
+    </span>
   );
 }
 

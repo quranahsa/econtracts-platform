@@ -277,7 +277,7 @@ export default function RequestsPage() {
                 <div className="mt-3 flex flex-wrap gap-2">
                   <input
                     className="input flex-1"
-                    placeholder="سبب الرفض (اختياري، يصل للموظف)"
+                    aria-label="سبب الرفض (اختياري، يصل للموظف)" placeholder="سبب الرفض (اختياري، يصل للموظف)"
                     value={rejecting.reason}
                     onChange={(e) => setRejecting({ id: c.id, reason: e.target.value })}
                   />
@@ -377,7 +377,7 @@ export default function RequestsPage() {
                   <div className="mt-3 flex flex-wrap gap-2">
                     <input
                       className="input flex-1"
-                      placeholder="سبب الرفض (اختياري، يصل للموظف)"
+                      aria-label="سبب الرفض (اختياري، يصل للموظف)" placeholder="سبب الرفض (اختياري، يصل للموظف)"
                       value={rejecting.reason}
                       onChange={(e) => setRejecting({ id: r.id, reason: e.target.value })}
                     />

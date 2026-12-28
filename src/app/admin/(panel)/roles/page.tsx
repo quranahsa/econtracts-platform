@@ -164,12 +164,12 @@ export default function RolesPage() {
         <Modal title={editing.id ? "تعديل الوظيفة" : "وظيفة جديدة"} onClose={() => setEditing(null)}>
           <div className="space-y-3">
             <div>
-              <label className="label">اسم الوظيفة</label>
-              <input className="input" placeholder="مثال: معلم" value={editing.name ?? ""} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+              <label className="label" htmlFor="role-field-1">اسم الوظيفة</label>
+              <input id="role-field-1" className="input" placeholder="مثال: معلم" value={editing.name ?? ""} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
             </div>
             <div>
-              <label className="label">اسم مجلد الأرشفة</label>
-              <input
+              <label className="label" htmlFor="role-field-2">اسم مجلد الأرشفة</label>
+              <input id="role-field-2"
                 className="input"
                 placeholder="مثال: المعلمين"
                 value={editing.folder_name ?? ""}
@@ -179,8 +179,8 @@ export default function RolesPage() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="label">الترتيب</label>
-                <input
+                <label className="label" htmlFor="role-field-3">الترتيب</label>
+                <input id="role-field-3"
                   className="input"
                   type="number"
                   value={editing.sort_order ?? 0}

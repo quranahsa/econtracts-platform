@@ -265,7 +265,7 @@ export default function ArchivePage() {
               }}
             >
               <Archive className="size-5 text-brand-600" />
-              <span className="flex-1 text-right">كل السنوات</span>
+              <span className="flex-1 text-start">كل السنوات</span>
               <span className="text-xs text-gray-500">{rows.length}</span>
             </button>
             {tree.map((t) => {
@@ -293,7 +293,7 @@ export default function ArchivePage() {
                       }}
                     >
                       {open ? <FolderOpen className="size-5 text-brand-600" /> : <Folder className="size-5 text-brand-600" />}
-                      <span className="flex-1 text-right font-semibold tabular-nums">{t.year}</span>
+                      <span className="flex-1 text-start font-semibold tabular-nums">{t.year}</span>
                       <span className="text-xs text-gray-500">{t.count}</span>
                     </button>
                     <button
@@ -306,7 +306,7 @@ export default function ArchivePage() {
                     </button>
                   </div>
                   {open && (
-                    <div className="mr-5 border-r border-gray-100 pr-1">
+                    <div className="ms-5 border-s border-gray-100 ps-1">
                       {t.folders.map(([name, count]) => (
                         <div key={name} className="flex items-center">
                           <button
@@ -324,7 +324,7 @@ export default function ArchivePage() {
                             ) : (
                               <Folder className="size-4 text-gold-500" />
                             )}
-                            <span className="flex-1 truncate text-right">{name}</span>
+                            <span className="flex-1 truncate text-start">{name}</span>
                             <span className="text-xs text-gray-500">{count}</span>
                           </button>
                           <button
@@ -360,11 +360,11 @@ export default function ArchivePage() {
                     <ChevronLeft className="size-4 text-gray-400" /> {folder}
                   </>
                 )}
-                <span className="mr-1 text-xs font-normal text-gray-400">({files.length})</span>
+                <span className="ms-1 text-xs font-normal text-gray-400">({files.length})</span>
               </p>
               <div className="relative w-full sm:w-64">
-                <Search className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" />
-                <input className="input pr-9" placeholder="بحث" value={q} onChange={(e) => setQ(e.target.value)} />
+                <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" />
+                <input className="input ps-9" aria-label="بحث في الأرشيف" placeholder="بحث" value={q} onChange={(e) => setQ(e.target.value)} />
               </div>
             </div>
             <ul className="max-h-[65vh] divide-y divide-gray-100 overflow-auto">
@@ -377,7 +377,7 @@ export default function ArchivePage() {
                     <p className="truncate font-medium text-gray-900">
                       {r.file_name}.pdf
                       {isPending(r) && (
-                        <span className="badge mr-2 inline-flex items-center gap-1 bg-amber-50 align-middle text-[11px] text-amber-800">
+                        <span className="badge ms-2 inline-flex items-center gap-1 bg-amber-50 align-middle text-[11px] text-amber-800">
                           <Clock className="size-3" /> بانتظار الاعتماد
                         </span>
                       )}
@@ -451,20 +451,20 @@ export default function ArchivePage() {
         <Modal title="تعديل بيانات العقد" onClose={() => setEditing(null)}>
           <div className="space-y-3">
             <div>
-              <label className="label">الاسم الثلاثي</label>
-              <input className="input" value={editing.full_name} onChange={(e) => setEditing({ ...editing, full_name: e.target.value })} />
+              <label className="label" htmlFor="contract-field-1">الاسم الثلاثي</label>
+              <input id="contract-field-1" className="input" value={editing.full_name} onChange={(e) => setEditing({ ...editing, full_name: e.target.value })} />
             </div>
             <div>
-              <label className="label">رقم الهوية</label>
-              <input className="input" dir="ltr" inputMode="numeric" value={editing.national_id} onChange={(e) => setEditing({ ...editing, national_id: e.target.value })} />
+              <label className="label" htmlFor="contract-field-2">رقم الهوية</label>
+              <input id="contract-field-2" className="input" dir="ltr" inputMode="numeric" value={editing.national_id} onChange={(e) => setEditing({ ...editing, national_id: e.target.value })} />
             </div>
             <div>
-              <label className="label">رقم الجوال</label>
-              <input className="input" dir="ltr" inputMode="tel" value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} />
+              <label className="label" htmlFor="contract-field-3">رقم الجوال</label>
+              <input id="contract-field-3" className="input" dir="ltr" inputMode="tel" value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} />
             </div>
             <div>
-              <label className="label">البريد الإلكتروني</label>
-              <input className="input" dir="ltr" type="email" value={editing.email ?? ""} onChange={(e) => setEditing({ ...editing, email: e.target.value })} />
+              <label className="label" htmlFor="contract-field-4">البريد الإلكتروني</label>
+              <input id="contract-field-4" className="input" dir="ltr" type="email" value={editing.email ?? ""} onChange={(e) => setEditing({ ...editing, email: e.target.value })} />
             </div>
             <p className="rounded-lg bg-gray-50 p-2 text-xs text-gray-500">
               الوظيفة: {editing.role_name} · السنة: {editing.contract_year}

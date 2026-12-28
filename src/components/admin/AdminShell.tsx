@@ -262,7 +262,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
               <span className="relative">
                 <Icon className="size-5" />
                 {href === "/admin/requests" && pendingEdits > 0 && (
-                  <span className="absolute -right-2 -top-1.5 rounded-full bg-gold-500 px-1 text-[9px] font-bold leading-4 text-white">{pendingEdits}</span>
+                  <span className="absolute -start-2 -top-1.5 rounded-full bg-gold-500 px-1 text-[9px] font-bold leading-4 text-white">{pendingEdits}</span>
                 )}
               </span>
               {href === "/admin/requests" ? "الطلبات" : href === "/admin/roles" ? "الوظائف" : label}
