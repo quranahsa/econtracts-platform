@@ -378,7 +378,7 @@ export default function TemplateEditor() {
             type="button"
             onClick={() => update("mode", mode)}
             className={cn(
-              "flex items-start gap-3 rounded-xl p-3 text-right transition",
+              "flex items-start gap-3 rounded-xl p-3 text-start transition",
               tpl.mode === mode ? "bg-brand-50 ring-2 ring-brand-500" : "hover:bg-gray-50",
             )}
           >
@@ -409,8 +409,8 @@ export default function TemplateEditor() {
         <div className={cn("space-y-4", tab !== "edit" && "hidden lg:block")}>
           <div className="card space-y-4 p-4">
             <div>
-              <label className="label">عنوان العقد</label>
-              <input className="input" value={tpl.title} onChange={(e) => update("title", e.target.value)} />
+              <label className="label" htmlFor="template-title">عنوان العقد</label>
+              <input id="template-title" className="input" value={tpl.title} onChange={(e) => update("title", e.target.value)} />
             </div>
 
             {tpl.mode === "editor" ? (
@@ -475,7 +475,7 @@ export default function TemplateEditor() {
                     type="button"
                     onClick={() => update("signature_placement", k)}
                     className={cn(
-                      "rounded-xl p-3 text-right transition",
+                      "rounded-xl p-3 text-start transition",
                       (tpl.signature_placement ?? "table") === k ? "bg-brand-50 ring-2 ring-brand-500" : "border border-gray-200 hover:bg-gray-50",
                     )}
                   >
@@ -534,7 +534,7 @@ export default function TemplateEditor() {
                 </div>
               </div>
               <div>
-                <p className="label">هوامش منطقة النص (مم) — لضبط النص داخل الكليشة</p>
+                <p className="label">هوامش منطقة النص (مم) لضبط النص داخل الكليشة</p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {(
                     [

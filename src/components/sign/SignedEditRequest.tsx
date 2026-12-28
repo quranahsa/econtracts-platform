@@ -64,8 +64,9 @@ export default function SignedEditRequest({
 
   const field = (k: "full_name" | "phone" | "email", label: string, extra: React.InputHTMLAttributes<HTMLInputElement>) => (
     <div>
-      <label className="label">{label}</label>
+      <label className="label" htmlFor={`edit-request-${k}`}>{label}</label>
       <input
+        id={`edit-request-${k}`}
         className="input bg-white"
         value={v[k]}
         onChange={(e) => {
@@ -86,8 +87,8 @@ export default function SignedEditRequest({
       {field("phone", "رقم الجوال", { dir: "ltr", inputMode: "tel", placeholder: "05XXXXXXXX" })}
       {field("email", "البريد الإلكتروني", { dir: "ltr", type: "email", inputMode: "email", placeholder: "name@example.com" })}
       <div>
-        <label className="label">ملاحظة (اختياري)</label>
-        <input className="input bg-white" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="مثال: خطأ في اسم العائلة" />
+        <label className="label" htmlFor="edit-request-note">ملاحظة (اختياري)</label>
+        <input id="edit-request-note" className="input bg-white" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="مثال: خطأ في اسم العائلة" />
       </div>
       {error && <p className="text-xs font-medium text-red-600">{error}</p>}
       <div className="flex gap-2">

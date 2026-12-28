@@ -360,10 +360,10 @@ export default function SettingsPage() {
         </div>
 
         <div className={cn("space-y-4", !s.whatsapp_enabled && "opacity-60")}>
-          <Field label="رابط البوابة (API Endpoint / Webhook URL) — لإرسال العقد مع الملف">
+          <Field label="رابط البوابة لإرسال العقد مع الملف (API Endpoint / Webhook URL)">
             <input className="input" dir="ltr" value={s.whatsapp_endpoint ?? ""} onChange={(e) => set("whatsapp_endpoint", e.target.value)} />
           </Field>
-          <Field label="رابط الرسائل النصية (اختياري — للتذكير)">
+          <Field label="رابط الرسائل النصية (اختياري، للتذكير)">
             <input
               className="input"
               dir="ltr"
@@ -390,7 +390,7 @@ export default function SettingsPage() {
             </select>
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="جسم الطلب — رسالة العقد (مع ملف)">
+            <Field label="جسم الطلب: رسالة العقد (مع ملف)">
               <textarea
                 className="input min-h-40 font-mono text-xs"
                 dir="ltr"
@@ -398,7 +398,7 @@ export default function SettingsPage() {
                 onChange={(e) => set("whatsapp_body_template", e.target.value)}
               />
             </Field>
-            <Field label="جسم الطلب — رسالة نصية (التذكير)">
+            <Field label="جسم الطلب: رسالة نصية (التذكير)">
               <textarea
                 className="input min-h-40 font-mono text-xs"
                 dir="ltr"
@@ -424,7 +424,7 @@ export default function SettingsPage() {
         <div className="rounded-xl border border-gray-200 p-3">
           <p className="label">تجربة الإرسال (بعد حفظ الإعدادات)</p>
           <div className="flex gap-2">
-            <input className="input" dir="ltr" placeholder="05XXXXXXXX" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} />
+            <input className="input" dir="ltr" type="tel" aria-label="رقم الجوال لتجربة الإرسال" placeholder="05XXXXXXXX" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} />
             <button className="btn-whatsapp shrink-0" onClick={test} disabled={testing || !testPhone}>
               {testing ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} إرسال تجربة
             </button>
@@ -458,8 +458,10 @@ function Section({ icon: Icon, title, children }: { icon: typeof Building2; titl
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div>
-      <label className="label">{label}</label>
-      {children}
+      <label className="block">
+        <span className="label">{label}</span>
+        {children}
+      </label>
       {hint && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
     </div>
   );
@@ -474,8 +476,8 @@ function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange
       </span>
       <span className="relative mt-0.5 inline-flex shrink-0">
         <input type="checkbox" className="peer sr-only" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-        <span className="h-6 w-11 rounded-full bg-gray-300 transition peer-checked:bg-brand-600" />
-        <span className="absolute right-0.5 top-0.5 size-5 rounded-full bg-white shadow transition peer-checked:-translate-x-5" />
+        <span className="h-6 w-11 rounded-full bg-gray-300 transition peer-checked:bg-brand-600 peer-focus-visible:ring-4 peer-focus-visible:ring-brand-200" />
+        <span className="absolute start-0.5 top-0.5 size-5 rounded-full bg-white shadow transition peer-checked:-translate-x-5" />
       </span>
     </label>
   );

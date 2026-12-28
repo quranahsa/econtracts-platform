@@ -572,6 +572,7 @@ export default function SignFlow() {
                             className="input mt-2 bg-white tracking-wider"
                             inputMode="tel"
                             dir="ltr"
+                            aria-label="رقم الجوال المسجل للتحقق"
                             placeholder="05XXXXXXXX"
                             value={copyPhone}
                             onChange={(e) => {
@@ -846,7 +847,7 @@ export default function SignFlow() {
           </p>
 
           {done.pendingApproval ? (
-            <div className="mt-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-right text-sm leading-6 text-amber-900">
+            <div className="mt-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-start text-sm leading-6 text-amber-900">
               <Clock className="mt-0.5 size-5 shrink-0 text-amber-600" />
               <p>
                 بعد اعتماد الموارد البشرية ستصلك نسخة العقد على واتساب برقم {employeeInfo.phone}، ويمكنك أيضاً العودة
@@ -947,7 +948,7 @@ export function Shell({
           <div>
             <h1 className="text-lg font-bold leading-tight">{orgName ?? "منصة العقود"}</h1>
             <p className="text-xs text-white/70">
-              إدارة الموارد البشرية — توقيع العقود الإلكترونية {year ? `· ${year}` : ""}
+              إدارة الموارد البشرية، توقيع العقود الإلكترونية {year ? `· ${year}` : ""}
             </p>
           </div>
         </div>
@@ -993,13 +994,15 @@ function Field({
 }) {
   return (
     <div>
-      <label className="label">
-        {label}
-        {required && <span className="mr-0.5 text-red-500">*</span>}
+      <label className="block">
+        <span className="label">
+          {label}
+          {required && <span className="ms-0.5 text-red-500" aria-hidden="true">*</span>}
+        </span>
+        {children}
       </label>
-      {children}
       {error ? (
-        <p className="mt-1.5 text-xs font-medium text-red-600">{error}</p>
+        <p role="alert" className="mt-1.5 text-xs font-medium text-red-600">{error}</p>
       ) : hint ? (
         <p className="mt-1.5 text-xs text-gray-500">{hint}</p>
       ) : null}

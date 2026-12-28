@@ -59,6 +59,8 @@ export function ConfirmHost() {
       <div
         role="alertdialog"
         aria-modal="true"
+        aria-labelledby="confirm-title"
+        aria-describedby={p.message ? "confirm-message" : undefined}
         className="w-full rounded-t-2xl bg-white p-5 shadow-xl sm:max-w-sm sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -67,8 +69,8 @@ export function ConfirmHost() {
             <Icon className="size-5" />
           </span>
           <div className="min-w-0">
-            <h3 className="font-bold text-gray-900">{p.title}</h3>
-            {p.message && <div className="mt-1 text-sm leading-6 text-gray-600">{p.message}</div>}
+            <h3 id="confirm-title" className="font-bold text-gray-900">{p.title}</h3>
+            {p.message && <div id="confirm-message" className="mt-1 text-sm leading-6 text-gray-600">{p.message}</div>}
           </div>
         </div>
         <div className="mt-5 flex gap-2">
