@@ -805,9 +805,9 @@ export default function SignFlow() {
                 <h3 className="font-bold text-gray-900">التوقيع</h3>
                 <span className="text-xs text-gray-500">ارسم بإصبعك أو ارفع صورة</span>
               </div>
-              <SignatureInput disabled={!agreed} onChange={setSigDataUrl} />
-              {sigDataUrl && (
-                <p className="mt-2 text-xs text-brand-700">✓ يظهر توقيعك الآن في معاينة العقد أعلاه في موضعه المعتمد</p>
+              <SignatureInput disabled={!agreed || Boolean(submitting)} value={sigDataUrl} onChange={setSigDataUrl} />
+              {agreed && !sigDataUrl && (
+                <p className="mt-2 text-xs text-gray-500">بعد الانتهاء اضغط «حفظ التوقيع» ليُضاف إلى العقد، ثم أرسل العقد.</p>
               )}
             </div>
 

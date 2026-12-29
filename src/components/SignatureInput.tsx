@@ -1,25 +1,29 @@
 "use client";
 import { useRef, useState } from "react";
-import { ImageUp, Loader2, PenLine, RefreshCw, Trash2 } from "lucide-react";
+import { Check, CheckCircle2, ImageUp, Loader2, PenLine, RefreshCw, Trash2 } from "lucide-react";
 import SignaturePad, { type SignaturePadHandle } from "./SignaturePad";
 import { cn } from "@/lib/utils";
 
 interface Props {
   disabled?: boolean;
-  /** يُستدعى بصورة التوقيع (PNG شفاف مقصوص) أو null عند المسح */
+  /** التوقيع المحفوظ، أو null إن لم يُحفظ بعد */
+  value: string | null;
+  /** يُستدعى عند الضغط على "حفظ التوقيع" (PNG شفاف مقصوص)، أو بـ null عند طلب إعادة التوقيع */
   onChange: (dataUrl: string | null) => void;
 }
 
 /**
+ * لا يصل التوقيع إلى العقد أثناء الرسم، بل عند الضغط على "حفظ التوقيع" فقط.
  * إدخال التوقيع بطريقتين:
  * 1) الرسم بالإصبع/الماوس داخل المربع.
  * 2) رفع صورة توقيع (أو التقاطها بالكاميرا) — تُزال الخلفية البيضاء ويُقص التوقيع تلقائياً.
  */
-export default function SignatureInput({ disabled, onChange }: Props) {
+export default function SignatureInput({ disabled, value, onChange }: Props) {
   const [mode, setMode] = useState<"draw" | "upload">("draw");
   const padRef = useRef<SignaturePadHandle>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploaded, setUploaded] = useState<string | null>(null);
+  const [drawn, setDrawn] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -27,12 +31,18 @@ export default function SignatureInput({ disabled, onChange }: Props) {
     if (m === mode) return;
     setMode(m);
     setError(null);
-    if (m === "draw") {
-      padRef.current?.clear();
-      onChange(null);
-    } else {
-      onChange(uploaded);
-    }
+    setDrawn(false);
+  };
+
+  const save = () => {
+    const url = mode === "draw" ? (padRef.current?.toTrimmedDataUrl() ?? null) : uploaded;
+    if (url) onChange(url);
+  };
+
+  const redo = () => {
+    setDrawn(false);
+    setUploaded(null);
+    onChange(null);
   };
 
   const onFile = async (file: File) => {
@@ -41,13 +51,33 @@ export default function SignatureInput({ disabled, onChange }: Props) {
     try {
       const url = await processSignatureImage(file);
       setUploaded(url);
-      onChange(url);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setProcessing(false);
     }
   };
+
+  if (value) {
+    return (
+      <div>
+        <div className="flex h-[220px] items-center justify-center overflow-hidden rounded-2xl border-2 border-brand-300 bg-white p-4">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={value} alt="التوقيع المحفوظ" className="max-h-full max-w-full object-contain" />
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="flex items-center gap-1.5 text-sm font-semibold text-brand-700">
+            <CheckCircle2 className="size-4 shrink-0" /> تم حفظ التوقيع وإضافته إلى العقد
+          </p>
+          <button type="button" className="btn-outline" onClick={redo} disabled={disabled}>
+            <RefreshCw className="size-4" /> إعادة التوقيع
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const ready = mode === "draw" ? drawn : Boolean(uploaded) && !processing;
 
   return (
     <div>
@@ -77,7 +107,8 @@ export default function SignatureInput({ disabled, onChange }: Props) {
         <SignaturePad
           ref={padRef}
           disabled={disabled}
-          onChange={(has) => onChange(has ? (padRef.current?.toTrimmedDataUrl() ?? null) : null)}
+          onChange={setDrawn}
+          onSave={save}
         />
       ) : (
         <div>
@@ -114,10 +145,7 @@ export default function SignatureInput({ disabled, onChange }: Props) {
               <button
                 type="button"
                 className="btn-ghost text-red-600"
-                onClick={() => {
-                  setUploaded(null);
-                  onChange(null);
-                }}
+                onClick={() => setUploaded(null)}
               >
                 <Trash2 className="size-4" /> حذف
               </button>
@@ -136,6 +164,10 @@ export default function SignatureInput({ disabled, onChange }: Props) {
           />
         </div>
       )}
+
+      <button type="button" className="btn-primary mt-3 w-full py-3" onClick={save} disabled={disabled || !ready}>
+        <Check className="size-5" /> حفظ التوقيع
+      </button>
     </div>
   );
 }
