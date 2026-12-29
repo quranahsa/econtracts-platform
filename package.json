@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "node scripts/gen-schema.mjs && next build",
-    "start": "next start",
+    "start": "node scripts/start.mjs",
     "lint": "eslint",
     "postinstall": "node scripts/copy-pdf-worker.mjs"
   },
