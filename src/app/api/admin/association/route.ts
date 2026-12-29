@@ -1,0 +1,209 @@
+import { randomBytes } from "node:crypto";
+import { query } from "@/lib/db/sql";
+import { loadRegenSource, readDataUrl } from "@/lib/edit-apply";
+import { contractLinks, notifyEmployee } from "@/lib/notify";
+import { baseUrl, errorJson, isUuid, json, loadSettings, logoUrl, sha256 } from "@/lib/server-data";
+import { deleteObjects, objectExists, putObject } from "@/lib/storage/server";
+import { getServiceSupabase, requireAdmin } from "@/lib/supabase/server";
+import { BUCKET_SIGNED, type AssociationSignatory } from "@/lib/types";
+import { fillVariables, normalizeName } from "@/lib/utils";
+import { messageVars } from "@/lib/whatsapp";
+
+/**
+ * توقيع الجمعية (الطرف الأول):
+ *  - GET: بيانات الموقّع الافتراضي (تُعبّأ في نافذة الاعتماد)
+ *  - save: حفظ الموقّع الافتراضي من الإعدادات
+ *  - prepare: ما يلزم متصفح المشرف لإصدار ملف العقد بتوقيع الجمعية + روابط الرفع
+ *  - finish: بعد الرفع: اعتماد العقد وتسجيل بيانات الموقّع، ثم إرسال النسخة للموظف
+ */
+
+interface Row {
+  name: string;
+  title: string;
+  signature_path: string | null;
+}
+
+const MAX_SIGNATURE = 2 * 1024 * 1024;
+
+/** تنظيف بيانات الموقّع. تُرجع رسالة خطأ أو البيانات مع محتوى صورة التوقيع */
+function cleanSignatory(raw: Partial<AssociationSignatory> | undefined): string | { name: string; title: string; png: Buffer } {
+  const name = normalizeName(String(raw?.name ?? "")).slice(0, 120);
+  const title = String(raw?.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!name) return "اكتب اسم موقّع الجمعية";
+  if (!title) return "اكتب المسمى الوظيفي لموقّع الجمعية";
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(raw?.signature_data_url ?? ""));
+  if (!m) return "أضف توقيع الجمعية واحفظه أولاً";
+  const png = Buffer.from(m[1], "base64");
+  if (png.length > MAX_SIGNATURE) return "حجم صورة التوقيع كبير جداً";
+  if (png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") return "صورة التوقيع غير صالحة";
+  return { name, title, png };
+}
+
+/** بصمة بيانات العقد: إن تغيّرت بين التجهيز والاعتماد فالملف المُصدَر قديم */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const fingerprint = (c: any) =>
+  sha256(
+    JSON.stringify([c.full_name, c.national_id, c.phone, c.email, c.national_address, c.signed_at, c.approval_status, c.pdf_path]),
+  );
+
+export async function GET() {
+  if (!(await requireAdmin(["requests.decide", "settings.manage"]))) return errorJson("ليس لديك صلاحية لهذا الإجراء", 403);
+  try {
+    const [r] = await query<Row>(`select name, title, signature_path from association_signatory where id = 1`);
+    return json({
+      name: r?.name ?? "",
+      title: r?.title ?? "",
+      signature_data_url: r?.signature_path ? await readDataUrl(getServiceSupabase(), r.signature_path) : null,
+    });
+  } catch (e) {
+    return errorJson(e instanceof Error ? e.message : "خطأ في الخادم", 500);
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const b = (await req.json().catch(() => ({}))) as {
+      action?: "save" | "prepare" | "finish";
+      contract_id?: string;
+      association?: Partial<AssociationSignatory>;
+      signed_at?: string;
+      version?: string;
+      key?: string;
+      send?: boolean;
+      force_manual?: boolean;
+    };
+    const adminId = await requireAdmin(b.action === "save" ? "settings.manage" : "requests.decide");
+    if (!adminId) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
+
+    if (b.action === "save") {
+      const a = cleanSignatory(b.association);
+      if (typeof a === "string") return errorJson(a);
+      const [prev] = await query<Row>(`select name, title, signature_path from association_signatory where id = 1`);
+      const path = `association/${randomBytes(16).toString("hex")}.png`;
+      await putObject(BUCKET_SIGNED, path, new Uint8Array(a.png), "image/png");
+      await query(
+        `insert into association_signatory (id, name, title, signature_path) values (1, $1, $2, $3)
+         on conflict (id) do update set name = excluded.name, title = excluded.title, signature_path = excluded.signature_path, updated_at = now()`,
+        [a.name, a.title, path],
+      );
+      if (prev?.signature_path) await deleteObjects(BUCKET_SIGNED, [prev.signature_path]).catch(() => undefined);
+      return json({ ok: true });
+    }
+
+    if (b.action !== "prepare" && b.action !== "finish") return errorJson("إجراء غير معروف");
+    if (!isUuid(b.contract_id)) return errorJson("العقد غير محدد");
+    const sb = getServiceSupabase();
+    const settings = await loadSettings();
+    const { data: c } = await sb.from("contracts").select("*").eq("id", b.contract_id).maybeSingle();
+    if (!c) return errorJson("العقد غير موجود", 404);
+    if (c.status !== "signed" || !c.pdf_path || !c.image_path) return errorJson("لم يكتمل توقيع الموظف على هذا العقد");
+    if (c.assoc_signed_at) return errorJson("وقّعت الجمعية هذا العقد مسبقاً");
+
+    // ملف جديد في كل مرة: تبقى نسخة الموظف الأصلية محفوظة، ولا تنكسر الروابط المرسلة سابقاً
+    const base = String(c.pdf_path).replace(/\.pdf$/, "");
+    const pathsFor = (key: string) => ({
+      pdf: `${base}-a${key}.pdf`,
+      image: `${base}-a${key}.jpg`,
+      signature: `${base}-a${key}-assoc-signature.png`,
+    });
+
+    if (b.action === "prepare") {
+      const key = randomBytes(6).toString("hex");
+      const paths = pathsFor(key);
+      const store = sb.storage.from(BUCKET_SIGNED);
+      const uploads: Record<string, { path: string; token: string }> = {};
+      for (const k of ["pdf", "image"] as const) {
+        const { data: u, error } = await store.createSignedUploadUrl(paths[k], { upsert: true });
+        if (error || !u) return errorJson("تعذر تجهيز رفع العقد", 500);
+        uploads[k] = { path: paths[k], token: u.token };
+      }
+      const source = await loadRegenSource(sb, settings, c);
+      let original: { pdf: string; image: string } | null = null;
+      if (!source) {
+        // تغيّر القالب بعد التوقيع: نُبقي الملف الموقّع كما هو ونضيف إليه صفحة الاعتماد
+        const [pdf, image] = await Promise.all([store.createSignedUrl(c.pdf_path, 600), store.createSignedUrl(c.image_path, 600)]);
+        if (!pdf.data || !image.data) return errorJson("تعذر قراءة ملف العقد", 500);
+        // من نطاق المنصة نفسه، أياً كان الرابط العام في الإعدادات
+        const local = (u: string) => u.slice(u.indexOf("/api/storage/"));
+        original = { pdf: local(pdf.data.signedUrl), image: local(image.data.signedUrl) };
+      }
+      return json({
+        key,
+        version: fingerprint(c),
+        bucket: BUCKET_SIGNED,
+        uploads,
+        template: source?.template ?? null,
+        signature_data_url: source?.signature_data_url ?? null,
+        original,
+        logo_url: logoUrl(settings),
+        contract: {
+          full_name: c.full_name,
+          national_id: c.national_id,
+          phone: c.phone,
+          email: c.email,
+          national_address: c.national_address,
+          role_name: c.role_name,
+          year: c.contract_year,
+          signed_at: c.signed_at,
+        },
+      });
+    }
+
+    // finish
+    const a = cleanSignatory(b.association);
+    if (typeof a === "string") return errorJson(a);
+    if (!/^[0-9a-f]{12}$/.test(b.key ?? "")) return errorJson("طلب غير صحيح");
+    if (b.version !== fingerprint(c)) return errorJson("تغيّرت بيانات العقد أثناء الاعتماد، أعد المحاولة", 409);
+    // التاريخ المطبوع في العقد هو نفسه المسجل (ضمن ساعة من الآن)
+    const signedAt = new Date(b.signed_at ?? "");
+    if (!(Math.abs(Date.now() - signedAt.getTime()) < 3600_000)) return errorJson("وقت الجهاز غير صحيح، اضبطه ثم أعد المحاولة");
+    const paths = pathsFor(b.key!);
+    const uploaded = await Promise.all([objectExists(BUCKET_SIGNED, paths.pdf), objectExists(BUCKET_SIGNED, paths.image)]);
+    if (!uploaded.every(Boolean)) return errorJson("لم يكتمل رفع ملف العقد، أعد المحاولة");
+    await putObject(BUCKET_SIGNED, paths.signature, new Uint8Array(a.png), "image/png");
+    const done = await query(
+      `update contracts set approval_status = 'approved', assoc_name = $2, assoc_title = $3, assoc_signature_path = $4,
+              assoc_signed_at = $5, assoc_signed_by = $6, original_pdf_path = pdf_path, original_image_path = image_path,
+              pdf_path = $7, image_path = $8
+        where id = $1 and assoc_signed_at is null and status = 'signed'
+          and approval_status = $9 and pdf_path = $10 and full_name = $11 and phone = $12
+        returning id`,
+      [
+        c.id, a.name, a.title, paths.signature, signedAt.toISOString(), adminId, paths.pdf, paths.image,
+        c.approval_status, c.pdf_path, c.full_name, c.phone,
+      ],
+    );
+    if (!done.length) return errorJson("تغيّر العقد أثناء الاعتماد، حدّث الصفحة وأعد المحاولة", 409);
+
+    if (b.send === false) return json({ ok: true, channel: "api", status: "skipped" });
+    const media = await contractLinks(sb, { pdf_path: paths.pdf, image_path: paths.image, file_name: c.file_name });
+    const message = fillVariables(
+      settings.whatsapp_contract_message,
+      messageVars({
+        name: c.full_name,
+        orgName: settings.org_name,
+        role: c.role_name,
+        year: c.contract_year,
+        contractUrl: media.pdf ?? "",
+        signUrl: `${baseUrl(req, settings)}/sign`,
+      }),
+      false,
+    );
+    const wa = await notifyEmployee(sb, settings, {
+      employeeId: c.employee_id,
+      contractId: c.id,
+      phone: c.phone,
+      message,
+      name: c.full_name,
+      media,
+      forceManual: Boolean(b.force_manual),
+    });
+    await sb
+      .from("contracts")
+      .update({ whatsapp_status: wa.status, whatsapp_error: wa.error?.slice(0, 500) ?? null })
+      .eq("id", c.id);
+    return json(wa);
+  } catch (e) {
+    return errorJson(e instanceof Error ? e.message : "خطأ في الخادم", 500);
+  }
+}

@@ -20,7 +20,7 @@ import Modal from "@/components/admin/Modal";
 import { confirmDialog } from "@/components/admin/confirm";
 import { toast } from "@/components/admin/toast";
 import { requestCompletion, sendEditLink } from "@/lib/admin-actions";
-import { BUCKET_SIGNED, type JobRole } from "@/lib/types";
+import { BUCKET_SIGNED, CONTRACT_FILE_COLUMNS, contractFiles, type JobRole } from "@/lib/types";
 import {
   cn,
   displayPhone,
@@ -452,8 +452,8 @@ export default function EmployeesPage() {
       danger: true,
     });
     if (!ok) return;
-    const { data: cs } = await supabase.from("contracts").select("pdf_path,image_path,signature_path").eq("employee_id", e.id);
-    const files = (cs ?? []).flatMap((c) => [c.pdf_path, c.image_path, c.signature_path]).filter(Boolean) as string[];
+    const { data: cs } = await supabase.from("contracts").select(CONTRACT_FILE_COLUMNS.join(",")).eq("employee_id", e.id);
+    const files = (cs ?? []).flatMap((c) => contractFiles(c));
     const { error } = await supabase.from("employees").delete().eq("id", e.id);
     if (!error && files.length) await supabase.storage.from(BUCKET_SIGNED).remove(files);
     if (error) toast(error.message, "error");

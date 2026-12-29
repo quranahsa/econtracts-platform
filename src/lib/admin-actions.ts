@@ -1,7 +1,7 @@
 "use client";
 import type { DbClient as SupabaseClient } from "@/lib/db/client-types";
+import { BUCKET_SIGNED, type AppSettings, type AssociationSignatory } from "./types";
 import { normalizeOrigin } from "./origin";
-import { BUCKET_SIGNED, type AppSettings } from "./types";
 import { COMPLETE_PROFILE_MESSAGE, fillVariables, waMeLink } from "./utils";
 
 export function siteBase(settings: AppSettings): string {
@@ -219,13 +219,58 @@ export function approveEditRequest(
 }
 
 // ---------------------------------------------------------------------------
-// عقود أرقام الهوية غير المسجلة (بانتظار اعتماد الإدارة)
+// اعتماد العقود بتوقيع الجمعية
 // ---------------------------------------------------------------------------
-/** اعتماد العقد وإرساله للموظف عبر واتساب */
-export function approvePendingContract(settings: AppSettings, contractId: string) {
-  return withManualWindow(settings, (manual) =>
-    callEdit<WaResult>({ action: "approve_contract", contract_id: contractId, force_manual: manual }),
-  );
+async function callAssociation<T>(body?: Record<string, unknown>): Promise<T> {
+  const res = await fetch("/api/admin/association", {
+    cache: "no-store",
+    ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? "تعذر تنفيذ الطلب");
+  return data as T;
+}
+
+/** موقّع الجمعية الافتراضي المحفوظ في الإعدادات */
+export function loadSignatory() {
+  return callAssociation<{ name: string; title: string; signature_data_url: string | null }>();
+}
+
+export function saveSignatory(association: AssociationSignatory) {
+  return callAssociation<{ ok: boolean }>({ action: "save", association });
+}
+
+/** اعتماد العقد: إصدار ملفه بتوقيع الجمعية في المتصفح، رفعه، ثم إرساله للموظف عبر واتساب */
+export function signContract(
+  settings: AppSettings,
+  contractId: string,
+  association: AssociationSignatory,
+  opts: { send: boolean; bulk?: boolean; onStep?: (s: string) => void },
+) {
+  const run = async (manual: boolean) => {
+    opts.onStep?.("جارٍ إصدار العقد بتوقيع الجمعية…");
+    const p = await callAssociation<import("./contract-regen").AssociationPrepare>({ action: "prepare", contract_id: contractId });
+    const signedAt = new Date();
+    const { buildAssociationFiles, uploadContractFiles } = await import("./contract-regen");
+    const files = await buildAssociationFiles(p, association, signedAt, settings.org_name, settings.default_country_code);
+    opts.onStep?.("جارٍ رفع العقد…");
+    await uploadContractFiles(p.bucket, p.uploads, files);
+    opts.onStep?.(opts.send ? "جارٍ الاعتماد والإرسال…" : "جارٍ الاعتماد…");
+    return callAssociation<WaResult>({
+      action: "finish",
+      contract_id: contractId,
+      key: p.key,
+      version: p.version,
+      association,
+      signed_at: signedAt.toISOString(),
+      send: opts.send,
+      force_manual: manual,
+    });
+  };
+  const manual = !settings.whatsapp_enabled || !settings.whatsapp_endpoint;
+  // دون إرسال، أو اعتماد جماعي بلا بوابة: لا تُفتح نوافذ واتساب
+  if (!opts.send || (opts.bulk && manual)) return run(manual).then(() => undefined);
+  return withManualWindow(settings, run);
 }
 
 /** رفض العقد: يُحذف العقد وملفاته وتصل للموظف رسالة */

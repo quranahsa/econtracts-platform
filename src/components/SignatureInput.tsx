@@ -10,6 +10,7 @@ interface Props {
   value: string | null;
   /** يُستدعى عند الضغط على "حفظ التوقيع" (PNG شفاف مقصوص)، أو بـ null عند طلب إعادة التوقيع */
   onChange: (dataUrl: string | null) => void;
+  savedText?: string;
 }
 
 /**
@@ -18,7 +19,7 @@ interface Props {
  * 1) الرسم بالإصبع/الماوس داخل المربع.
  * 2) رفع صورة توقيع (أو التقاطها بالكاميرا) — تُزال الخلفية البيضاء ويُقص التوقيع تلقائياً.
  */
-export default function SignatureInput({ disabled, value, onChange }: Props) {
+export default function SignatureInput({ disabled, value, onChange, savedText = "تم حفظ التوقيع وإضافته إلى العقد" }: Props) {
   const [mode, setMode] = useState<"draw" | "upload">("draw");
   const padRef = useRef<SignaturePadHandle>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -67,7 +68,7 @@ export default function SignatureInput({ disabled, value, onChange }: Props) {
         </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
           <p className="flex items-center gap-1.5 text-sm font-semibold text-brand-700">
-            <CheckCircle2 className="size-4 shrink-0" /> تم حفظ التوقيع وإضافته إلى العقد
+            <CheckCircle2 className="size-4 shrink-0" /> {savedText}
           </p>
           <button type="button" className="btn-outline" onClick={redo} disabled={disabled}>
             <RefreshCw className="size-4" /> إعادة التوقيع

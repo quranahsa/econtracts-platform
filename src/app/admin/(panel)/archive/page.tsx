@@ -14,16 +14,18 @@ import {
   Link2,
   Loader2,
   Pencil,
+  PenLine,
   Search,
   Trash2,
 } from "lucide-react";
 import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
 import { toast } from "@/components/admin/toast";
 import Modal from "@/components/admin/Modal";
+import AssociationSignModal from "@/components/admin/AssociationSignModal";
 import { confirmDialog } from "@/components/admin/confirm";
 import { downloadSigned, fetchAll, openSigned, sendEditLink } from "@/lib/admin-actions";
 import { downloadBlob } from "@/lib/contract-engine";
-import { BUCKET_SIGNED, type ContractRow } from "@/lib/types";
+import { BUCKET_SIGNED, contractFiles, type ContractRow } from "@/lib/types";
 import {
   cn,
   contractFileName,
@@ -54,6 +56,7 @@ export default function ArchivePage() {
   const [editing, setEditing] = useState<ContractRow | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const cc = settings.default_country_code;
+  const [signing, setSigning] = useState<ContractRow | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -65,7 +68,7 @@ export default function ArchivePage() {
         );
       let data: ContractRow[];
       try {
-        data = await fetchWith(cols + ",national_address,approval_status");
+        data = await fetchWith(cols + ",national_address,approval_status,assoc_name,assoc_title,assoc_signature_path,assoc_signed_at,original_pdf_path,original_image_path");
       } catch {
         // قبل تطبيق 006: بدون أعمدة الاعتماد والعنوان
         data = await fetchWith(cols);
@@ -210,7 +213,7 @@ export default function ArchivePage() {
     if (!ok) return;
     const { error } = await supabase.from("contracts").delete().eq("id", r.id);
     if (error) return toast(error.message, "error");
-    const files = [r.pdf_path, r.image_path, r.signature_path].filter(Boolean) as string[];
+    const files = contractFiles(r);
     if (files.length) await supabase.storage.from(BUCKET_SIGNED).remove(files);
     toast("تم حذف العقد");
     setRows((x) => x.filter((c) => c.id !== r.id));
@@ -384,6 +387,7 @@ export default function ArchivePage() {
                     </p>
                     <p className="text-xs text-gray-500">
                       {r.contract_year} / {r.folder_name} · {formatDateTime(r.signed_at)}
+                      {r.assoc_signed_at && <> · وقّعته الجمعية: {r.assoc_name}</>}
                     </p>
                   </div>
                   <div className="flex gap-1.5">
@@ -423,6 +427,11 @@ export default function ArchivePage() {
                     >
                       <Link2 className="size-4" />
                     </button>)}
+                    {can("requests.decide") && !isPending(r) && !r.assoc_signed_at && (
+                      <button className="btn-ghost p-2" aria-label="توقيع الجمعية" title="إضافة توقيع الجمعية إلى العقد" onClick={() => setSigning(r)}>
+                        <PenLine className="size-4" />
+                      </button>
+                    )}
                     {can("archive.edit") && (<button
                       className="btn-ghost p-2"
                       aria-label="تعديل"
@@ -446,6 +455,17 @@ export default function ArchivePage() {
             </ul>
           </div>
         </div>
+      )}
+      {signing && (
+        <AssociationSignModal
+          contracts={[signing]}
+          alreadyApproved
+          onClose={() => setSigning(null)}
+          onDone={() => {
+            setSigning(null);
+            void load();
+          }}
+        />
       )}
       {editing && (
         <Modal title="تعديل بيانات العقد" onClose={() => setEditing(null)}>

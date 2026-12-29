@@ -108,7 +108,7 @@ export default function EditByLink({ token, config }: { token: string; config: P
         </div>
         <h2 className="mt-4 text-xl font-bold text-gray-900">تم تعديل بياناتك بنجاح</h2>
         <p className="mt-1 text-sm text-gray-500">
-          {done.status === "sent" ? "أرسلنا لك رسالة تأكيد عبر واتساب مع نسخة عقدك المحدّثة." : "تم حفظ التعديل في سجلك لدى الموارد البشرية."}
+          {done.status === "sent" ? "أرسلنا لك رسالة تأكيد عبر واتساب." : "تم حفظ التعديل في سجلك لدى الموارد البشرية."}
         </p>
         {done.manual_url && done.status !== "sent" && (
           <a href={done.manual_url} target="_blank" rel="noreferrer" className="btn-whatsapp mt-4 w-full py-3">

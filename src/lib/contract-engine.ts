@@ -29,11 +29,22 @@ export interface EmployeeInfo {
   date: string;
 }
 
+/** توقيع الجمعية (الطرف الأول) عند اعتماد العقد */
+export interface AssociationInfo {
+  orgName: string;
+  name: string;
+  title: string;
+  date: string;
+  signatureDataUrl: string;
+}
+
 export interface RenderInput {
   template: PublicTemplate;
   vars: ContractVars;
   employee: EmployeeInfo;
   signatureDataUrl?: string | null;
+  /** يُمرَّر بعد اعتماد الجمعية فقط */
+  association?: AssociationInfo | null;
   scale?: number;
   /** صورة الخلفية/الصفحات كـ data URL أو رابط من نفس النطاق (اختياري لتجاوز روابط القالب) */
   overrideBackground?: string | null;
@@ -101,6 +112,7 @@ export function sanitizeHtml(html: string): string {
   });
 }
 
+const ASSOCIATION_TOKEN = /\{\{\s*توقيع_الجمعية\s*\}\}/g;
 const SIGNATURE_TOKEN = /\{\{\s*التوقيع\s*\}\}/g;
 
 function signatureHtml(sig: string | null | undefined, height = 90): string {
@@ -108,6 +120,29 @@ function signatureHtml(sig: string | null | undefined, height = 90): string {
     return `<img src="${sig}" alt="التوقيع" style="height:${height}px;max-width:100%;object-fit:contain;display:inline-block;vertical-align:middle" />`;
   }
   return `<span style="display:inline-flex;align-items:center;justify-content:center;height:${height}px;min-width:220px;border:1.5px dashed #9aa5b1;border-radius:8px;color:#9aa5b1;font-size:13px;padding:0 12px">مكان التوقيع</span>`;
+}
+
+const tableRow = (k: string, valueHtml: string) =>
+  `<tr><th style="width:32%;text-align:right;background:#f3f6f5;border:1px solid #cfd8d5;padding:6px 10px;font-weight:600;color:#14453d">${k}</th><td style="border:1px solid #cfd8d5;padding:6px 10px">${valueHtml}</td></tr>`;
+
+/** جدول بيانات الطرف الأول وتوقيعه (data-keep: لا يُقطع بين صفحتين) */
+function associationHtml(a: AssociationInfo, size: number): string {
+  return `
+      <div data-keep style="margin-top:22px;break-inside:avoid">
+        <div style="font-weight:700;color:#14453d;margin-bottom:8px;font-size:0.95em">بيانات الطرف الأول والتوقيع</div>
+        <table style="width:100%;border-collapse:collapse;font-size:0.88em">
+          ${tableRow("الجهة", escapeHtml(a.orgName))}
+          ${tableRow("الاسم", escapeHtml(a.name))}
+          ${tableRow("المسمى الوظيفي", escapeHtml(a.title))}
+          ${tableRow("تاريخ الاعتماد", escapeHtml(a.date))}
+          ${tableRow("التوقيع", signatureHtml(a.signatureDataUrl, size))}
+        </table>
+      </div>`;
+}
+
+/** هل يظهر توقيع الجمعية داخل نص العقد؟ وإلا يُضاف في صفحة اعتماد بعد آخر صفحة (قوالب PDF والموضع الحر) */
+function associationInline(t: PublicTemplate): boolean {
+  return t.mode === "editor" && (t.signature_placement !== "free" || t.body_html.search(ASSOCIATION_TOKEN) >= 0);
 }
 
 /** يبني HTML العقد النهائي (نص القالب + المتغيرات + جدول بيانات الموظف + التوقيع) */
@@ -120,6 +155,15 @@ export function buildContractHtml(input: RenderInput): string {
   SIGNATURE_TOKEN.lastIndex = 0;
   if (free) body = body.replace(SIGNATURE_TOKEN, "");
   else if (inlineSignature) body = body.replace(SIGNATURE_TOKEN, signatureHtml(signatureDataUrl, size));
+  const { association } = input;
+  const associationInBody = body.search(ASSOCIATION_TOKEN) >= 0;
+  if (associationInBody) {
+    body = body.replace(ASSOCIATION_TOKEN, () =>
+      association
+        ? associationHtml(association, size)
+        : `<span style="display:inline-flex;align-items:center;justify-content:center;height:${size}px;min-width:240px;border:1.5px dashed #9aa5b1;border-radius:8px;color:#9aa5b1;font-size:13px;padding:0 12px">توقيع الجمعية (يُضاف عند الاعتماد)</span>`,
+    );
+  }
   // في الوضع الحر يُرسم التوقيع لاحقاً على الصفحة الأخيرة في الموضع المحدد
   const hideSigInBlock = inlineSignature || free;
 
@@ -128,7 +172,7 @@ export function buildContractHtml(input: RenderInput): string {
     const row = (k: string, v: string) =>
       `<tr><th style="width:32%;text-align:right;background:#f3f6f5;border:1px solid #cfd8d5;padding:6px 10px;font-weight:600;color:#14453d">${k}</th><td style="border:1px solid #cfd8d5;padding:6px 10px">${escapeHtml(v)}</td></tr>`;
     block = `
-      <div style="margin-top:22px;break-inside:avoid">
+      <div data-keep style="margin-top:22px;break-inside:avoid">
         <div style="font-weight:700;color:#14453d;margin-bottom:8px;font-size:0.95em">بيانات الطرف الثاني والتوقيع</div>
         <table style="width:100%;border-collapse:collapse;font-size:0.88em">
           ${row("الاسم", employee.name)}
@@ -154,6 +198,8 @@ export function buildContractHtml(input: RenderInput): string {
         </div>
       </div>`;
   }
+  // بعد بيانات الموظف، فلا يتحرك شيء مما وقّع عليه
+  if (association && !associationInBody && associationInline(template)) block += associationHtml(association, size);
   const logo = template.logo_url
     ? `<div style="text-align:center;margin-bottom:14px"><img src="${escapeHtml(template.logo_url)}" alt="الشعار" style="height:80px;max-width:60%;object-fit:contain;display:inline-block" /></div>`
     : "";
@@ -197,8 +243,11 @@ function materializeListMarkers(root: HTMLElement) {
     (list as HTMLElement).style.paddingRight = "0.6em";
   });
 }
-async function captureHtml(input: RenderInput, scale: number): Promise<{ canvas: HTMLCanvasElement; scale: number }> {
-  const { template } = input;
+async function captureHtml(
+  template: Pick<PublicTemplate, "margins" | "font_size">,
+  html: string,
+  scale: number,
+): Promise<{ canvas: HTMLCanvasElement; scale: number; keeps: Array<[number, number]> }> {
   const m = template.margins;
   const contentWidthPx = Math.round((A4_W_MM - m.left - m.right) * MM_TO_PX);
 
@@ -212,7 +261,7 @@ async function captureHtml(input: RenderInput, scale: number): Promise<{ canvas:
   el.dir = "rtl";
   el.style.width = `${contentWidthPx}px`;
   el.style.fontSize = `${template.font_size || 15}px`;
-  el.innerHTML = buildContractHtml(input);
+  el.innerHTML = html;
   materializeListMarkers(el);
   host.appendChild(style);
   host.appendChild(el);
@@ -226,6 +275,12 @@ async function captureHtml(input: RenderInput, scale: number): Promise<{ canvas:
     // ضبط الدقة حتى لا نتجاوز حدود مساحة الـ canvas على الجوال
     const h = el.scrollHeight;
     const safeScale = Math.min(scale, Math.sqrt(MAX_CANVAS_AREA / (contentWidthPx * Math.max(h, 1))));
+    // مواضع الكتل التي لا تُقطع بين صفحتين
+    const top0 = el.getBoundingClientRect().top;
+    const keeps = Array.from(el.querySelectorAll("[data-keep]")).map((k): [number, number] => {
+      const r = k.getBoundingClientRect();
+      return [Math.floor((r.top - top0) * safeScale), Math.ceil((r.bottom - top0) * safeScale)];
+    });
     const { default: html2canvas } = await import("html2canvas-pro");
     const canvas = await html2canvas(el, {
       scale: safeScale,
@@ -234,7 +289,7 @@ async function captureHtml(input: RenderInput, scale: number): Promise<{ canvas:
       logging: false,
       windowWidth: contentWidthPx + 40,
     });
-    return { canvas, scale: safeScale };
+    return { canvas, scale: safeScale, keeps };
   } finally {
     host.remove();
   }
@@ -282,8 +337,8 @@ async function renderEditor(input: RenderInput, scale: number): Promise<Rendered
   const { template } = input;
   const m = template.margins;
   const bgSrc = input.overrideBackground !== undefined ? input.overrideBackground : template.background_url;
-  const [{ canvas: content, scale: s }, bg] = await Promise.all([
-    captureHtml(input, scale),
+  const [{ canvas: content, scale: s, keeps }, bg] = await Promise.all([
+    captureHtml(template, buildContractHtml(input), scale),
     bgSrc ? loadImage(bgSrc) : Promise.resolve(null),
   ]);
   const pxPerMm = MM_TO_PX * s;
@@ -300,6 +355,8 @@ async function renderEditor(input: RenderInput, scale: number): Promise<Rendered
     let end = y + avail;
     if (end >= content.height) end = content.height;
     else end = findCut(cctx, content.width, end, y + Math.floor(avail * 0.5));
+    const keep = keeps.find(([a, b]) => a > y && a < end && b > end && b - a <= avail);
+    if (keep) end = keep[0];
     slices.push([y, end]);
     y = end;
   }
@@ -424,7 +481,95 @@ async function renderPdfPages(input: RenderInput, scale: number): Promise<Render
 // ---------------------------------------------------------------------------
 export async function renderContractPages(input: RenderInput): Promise<RenderedPage[]> {
   const scale = input.scale ?? 2.4;
-  return input.template.mode === "pdf" ? renderPdfPages(input, scale) : renderEditor(input, scale);
+  const pages = await (input.template.mode === "pdf" ? renderPdfPages(input, scale) : renderEditor(input, scale));
+  if (input.association && !associationInline(input.template)) {
+    pages.push(
+      await renderApprovalPage(
+        input.association,
+        {
+          name: input.employee.name,
+          nationalId: input.employee.nationalId,
+          role: input.employee.role,
+          year: input.vars["السنة"] ?? "",
+          signedDate: input.employee.date,
+        },
+        input.template.logo_url,
+        scale,
+      ),
+    );
+  }
+  return pages;
+}
+
+export interface ApprovalPageInfo {
+  name: string;
+  nationalId: string;
+  role: string;
+  year: string | number;
+  signedDate: string;
+}
+
+/** صفحة اعتماد مستقلة تحمل توقيع الجمعية، تُضاف بعد آخر صفحة من العقد */
+async function renderApprovalPage(
+  a: AssociationInfo,
+  c: ApprovalPageInfo,
+  logoUrl: string | null | undefined,
+  scale: number,
+): Promise<RenderedPage> {
+  const margins = { top: 25, right: 20, bottom: 25, left: 20 };
+  const html = `
+    ${logoUrl ? `<div style="text-align:center;margin-bottom:18px"><img src="${escapeHtml(logoUrl)}" alt="الشعار" style="height:80px;max-width:60%;object-fit:contain;display:inline-block" /></div>` : ""}
+    <h2 style="text-align:center">اعتماد العقد وتوقيع الطرف الأول</h2>
+    <p>اعتمدت ${escapeHtml(a.orgName)} العقد المبرم مع <b>${escapeHtml(c.name)}</b>، رقم الهوية/الإقامة ${escapeHtml(c.nationalId)}، بوظيفة ${escapeHtml(c.role)} لسنة ${escapeHtml(String(c.year))}، والموقّع من الطرف الثاني بتاريخ ${escapeHtml(c.signedDate)}. وتُعد هذه الصفحة جزءاً من العقد.</p>
+    ${associationHtml(a, 90)}`;
+  const { canvas, scale: s } = await captureHtml({ margins, font_size: 15 }, html, scale);
+  const pxPerMm = MM_TO_PX * s;
+  const page = newCanvas(A4_W_MM * pxPerMm, A4_H_MM * pxPerMm);
+  const ctx = page.getContext("2d")!;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, page.width, page.height);
+  ctx.drawImage(canvas, Math.round(margins.left * pxPerMm), Math.round(margins.top * pxPerMm));
+  canvas.width = canvas.height = 0;
+  return { canvas: page, widthMm: A4_W_MM, heightMm: A4_H_MM };
+}
+
+/**
+ * إضافة صفحة الاعتماد إلى ملف العقد الأصلي كما هو (عندما يكون نص القالب قد تغيّر بعد توقيع الموظف،
+ * فلا يصح إعادة إصدار العقد من القالب الجديد).
+ */
+export async function appendApprovalPage(
+  original: { pdf: Blob; image: Blob },
+  a: AssociationInfo,
+  info: ApprovalPageInfo,
+  logoUrl: string | null,
+): Promise<{ pdf: Blob; image: Blob }> {
+  const page = await renderApprovalPage(a, info, logoUrl, 2.4);
+  const jpg = await new Promise<Blob | null>((r) => page.canvas.toBlob(r, "image/jpeg", 0.92));
+  if (!jpg) throw new Error("تعذر إنشاء صفحة الاعتماد");
+  const { PDFDocument } = await import("pdf-lib");
+  const doc = await PDFDocument.load(await original.pdf.arrayBuffer());
+  const img = await doc.embedJpg(await jpg.arrayBuffer());
+  const w = (A4_W_MM * 72) / 25.4;
+  const h = (A4_H_MM * 72) / 25.4;
+  doc.addPage([w, h]).drawImage(img, { x: 0, y: 0, width: w, height: h });
+  const pdf = new Blob([(await doc.save()) as BlobPart], { type: "application/pdf" });
+
+  const url = URL.createObjectURL(original.image);
+  try {
+    const prev = await loadImage(url);
+    const prevCanvas = newCanvas(prev.naturalWidth, prev.naturalHeight);
+    prevCanvas.getContext("2d")!.drawImage(prev, 0, 0);
+    // بنفس عرض صورة العقد الأصلية
+    const scaled = newCanvas(prev.naturalWidth, (prev.naturalWidth * page.canvas.height) / page.canvas.width);
+    scaled.getContext("2d")!.drawImage(page.canvas, 0, 0, scaled.width, scaled.height);
+    const pages: RenderedPage[] = [prevCanvas, scaled].map((canvas) => ({ canvas, widthMm: A4_W_MM, heightMm: A4_H_MM }));
+    const image = await pagesToImage(pages);
+    releasePages([...pages, page]);
+    return { pdf, image };
+  } finally {
+    imageCache.delete(url);
+    URL.revokeObjectURL(url);
+  }
 }
 
 export async function pagesToPdf(pages: RenderedPage[], title = "عقد"): Promise<Blob> {

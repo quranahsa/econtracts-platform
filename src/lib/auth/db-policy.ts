@@ -1,5 +1,6 @@
 import "server-only";
 import type { DbResult, QueryPlan } from "@/lib/db/query";
+import { CONTRACT_FILE_COLUMNS } from "@/lib/types";
 import { hasPermission, type Access, type Permission } from "./permissions";
 
 /**
@@ -20,7 +21,7 @@ const GATEWAY = new Set([
   "whatsapp_text_body_template",
 ]);
 const CONTRACT_EDITABLE = new Set(["full_name", "national_id", "phone", "email", "national_address", "file_name"]);
-const CONTRACT_FILES = new Set(["pdf_path", "image_path", "signature_path"]);
+const CONTRACT_FILES = new Set<string>(CONTRACT_FILE_COLUMNS);
 
 const isStr = (v: unknown): v is string | undefined => v === undefined || typeof v === "string";
 

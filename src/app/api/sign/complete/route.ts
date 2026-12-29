@@ -25,7 +25,7 @@ export async function POST(req: Request) {
     // الأعمدة المطلوبة فقط (بدون نسخة القالب الكاملة template_snapshot)
     const { data: c } = await sb
       .from("contracts")
-      .select("id,employee_id,status,upload_secret_hash,pdf_path,image_path,file_name,full_name,phone,role_name,contract_year,approval_status")
+      .select("id,employee_id,status,upload_secret_hash,pdf_path,image_path,file_name,full_name,phone,role_name,contract_year,approval_status,unregistered")
       .eq("id", contract_id)
       .maybeSingle();
     if (!c || c.upload_secret_hash !== sha256(secret)) return errorJson("طلب غير صالح", 403);
@@ -53,10 +53,10 @@ export async function POST(req: Request) {
       return errorJson("تعذر اعتماد العقد: " + upErr.message, 500);
     }
 
-    // هوية غير مسجلة: لا يُرسل العقد حتى تعتمده الإدارة
+    // لا يُرسل العقد حتى تعتمده الإدارة وتوقّعه (هوية غير مسجلة، أو كل العقود حسب الإعدادات)
     if (c.approval_status === "pending") {
       await sb.from("contracts").update({ whatsapp_status: "skipped" }).eq("id", c.id);
-      return json({ ok: true, file_name: c.file_name, pending_approval: true, whatsapp: { status: "pending_approval" } });
+      return json({ ok: true, file_name: c.file_name, pending_approval: true, unregistered: Boolean(c.unregistered), whatsapp: { status: "pending_approval" } });
     }
 
     // --- واتساب ---

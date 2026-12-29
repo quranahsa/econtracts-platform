@@ -62,12 +62,13 @@ export async function POST(req: Request) {
     if (b.action === "contract") {
       const { data: c } = await sb
         .from("contracts")
-        .select("id,pdf_path,image_path,file_name")
+        .select("id,pdf_path,image_path,file_name,approval_status")
         .eq("employee_id", emp.id)
         .eq("contract_year", settings.contract_year)
         .eq("status", "signed")
         .maybeSingle();
       if (!c) return errorJson("لا يوجد عقد موقع لهذا الموظف", 404);
+      if (c.approval_status === "pending") return errorJson("العقد بانتظار اعتماد الجمعية وتوقيعها، ويُرسل للموظف عند اعتماده من صفحة الطلبات");
       contractId = c.id;
       const ttl = 60 * 60 * 24 * 30;
       const { data: pdf } = await sb.storage

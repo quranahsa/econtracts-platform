@@ -3,8 +3,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Check, ClipboardEdit, FileText, Link2, Loader2, UserPlus, X } from "lucide-react";
 import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
 import { confirmDialog } from "@/components/admin/confirm";
+import AssociationSignModal from "@/components/admin/AssociationSignModal";
 import { toast } from "@/components/admin/toast";
-import { approveEditRequest, approvePendingContract, openSigned, rejectEditRequest, rejectPendingContract } from "@/lib/admin-actions";
+import { approveEditRequest, openSigned, rejectEditRequest, rejectPendingContract } from "@/lib/admin-actions";
 import { cn, displayPhone, formatDateTime } from "@/lib/utils";
 
 interface Req {
@@ -35,6 +36,7 @@ interface PendingContract {
   signed_at: string | null;
   created_at: string;
   pdf_path: string | null;
+  unregistered: boolean | null;
 }
 
 const FIELDS: Array<[keyof Req["new_data"], string]> = [
@@ -50,6 +52,8 @@ export default function RequestsPage() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"contracts" | "pending" | "done">("pending");
   const [contracts, setContracts] = useState<PendingContract[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [signing, setSigning] = useState<PendingContract[] | null>(null);
   const [tabChosen, setTabChosen] = useState(false);
   const [busy, setBusy] = useState<{ id: string; step: string } | null>(null);
   const [rejecting, setRejecting] = useState<{ id: string; reason: string } | null>(null);
@@ -64,7 +68,7 @@ export default function RequestsPage() {
     setRows((data as Req[]) ?? []);
     const pc = await supabase
       .from("contracts")
-      .select("id,full_name,national_id,phone,email,national_address,role_name,contract_year,status,signed_at,created_at,pdf_path")
+      .select("id,full_name,national_id,phone,email,national_address,role_name,contract_year,status,signed_at,created_at,pdf_path,unregistered")
       .eq("approval_status", "pending")
       .eq("status", "signed")
       .order("signed_at", { ascending: false })
@@ -97,31 +101,6 @@ export default function RequestsPage() {
     if (contracts.length && !pending.length) setTab("contracts");
   }, [loading, tabChosen, contracts.length, pending.length]);
 
-  const approveContract = async (c: PendingContract) => {
-    const ok = await confirmDialog({
-      title: "تأكيد اعتماد العقد",
-      message: (
-        <>
-          سيُعتمد عقد <b>{c.full_name}</b> (هوية <span className="tabular-nums">{c.national_id}</span>) لوظيفة {c.role_name}، ويُضاف للأرشيف
-          ويُرسل له العقد عبر واتساب.
-        </>
-      ),
-      confirmText: "نعم، اعتمد وأرسل",
-    });
-    if (!ok) return;
-    try {
-      setBusy({ id: c.id, step: "جارٍ الاعتماد والإرسال…" });
-      const r = await approvePendingContract(settings, c.id);
-      toast(r?.status === "sent" ? "تم اعتماد العقد وإرساله للموظف" : "تم اعتماد العقد", "success");
-      await load();
-    } catch (e) {
-      toast((e as Error).message, "error");
-      await load();
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const rejectContract = async () => {
     if (!rejecting) return;
     const c = contracts.find((x) => x.id === rejecting.id);
@@ -150,6 +129,7 @@ export default function RequestsPage() {
     }
   };
 
+  const chosen = contracts.filter((c) => selected.has(c.id));
   const fmt = (k: string, v: string | null | undefined) => (k === "phone" ? displayPhone(v ?? "", cc) : v ?? "") || "—";
 
   const approve = async (r: Req) => {
@@ -209,7 +189,7 @@ export default function RequestsPage() {
     <div className="max-w-4xl">
       <PageHeader
         title="الطلبات"
-        subtitle="عقود الهويات غير المسجلة بانتظار الاعتماد، وطلبات الموظفين الموقّعين لتصحيح بياناتهم."
+        subtitle="عقود بانتظار اعتماد الجمعية وتوقيعها، وطلبات الموظفين الموقّعين لتصحيح بياناتهم."
       />
       <div className="mb-3 flex flex-wrap gap-2">
         {(
@@ -238,18 +218,54 @@ export default function RequestsPage() {
         </div>
       ) : tab === "contracts" ? (
         <div className="space-y-3">
+          {can("requests.decide") && contracts.length > 1 && (
+            <div className="card flex flex-wrap items-center justify-between gap-3 p-3">
+              <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-brand-600"
+                  checked={chosen.length === contracts.length}
+                  onChange={(e) => setSelected(new Set(e.target.checked ? contracts.map((c) => c.id) : []))}
+                />
+                تحديد الكل ({contracts.length})
+              </label>
+              <button className="btn-primary" disabled={!chosen.length || Boolean(busy)} onClick={() => setSigning(chosen)}>
+                <Check className="size-4" /> اعتماد وتوقيع المحدد ({chosen.length})
+              </button>
+            </div>
+          )}
           {contracts.map((c) => (
             <div key={c.id} className="card p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <p className="font-bold text-gray-900">{c.full_name}</p>
-                  <p className="text-xs text-gray-500">
-                    الهوية <span className="tabular-nums">{c.national_id}</span> · وقّع {formatDateTime(c.signed_at ?? c.created_at)}
-                  </p>
+                <div className="flex items-start gap-3">
+                  {can("requests.decide") && contracts.length > 1 && (
+                    <input
+                      type="checkbox"
+                      aria-label={`تحديد عقد ${c.full_name}`}
+                      className="mt-1 size-4 accent-brand-600"
+                      checked={selected.has(c.id)}
+                      onChange={(e) =>
+                        setSelected((s) => {
+                          const n = new Set(s);
+                          if (e.target.checked) n.add(c.id);
+                          else n.delete(c.id);
+                          return n;
+                        })
+                      }
+                    />
+                  )}
+                  <div>
+                    <p className="font-bold text-gray-900">{c.full_name}</p>
+                    <p className="text-xs text-gray-500">
+                      الهوية <span className="tabular-nums">{c.national_id}</span> · وقّع {formatDateTime(c.signed_at ?? c.created_at)}
+                    </p>
+                  </div>
                 </div>
-                <span className="badge inline-flex items-center gap-1 bg-amber-50 text-amber-800">
-                  <UserPlus className="size-3" /> هوية غير مسجلة
-                </span>
+                {c.unregistered !== false && (
+                  <span className="badge inline-flex items-center gap-1 bg-amber-50 text-amber-800">
+                    <UserPlus className="size-3" /> هوية غير مسجلة
+                  </span>
+                )}
               </div>
               <div className="mt-3 grid gap-x-4 gap-y-1 rounded-xl border border-gray-100 bg-gray-50/50 p-3 text-sm sm:grid-cols-2">
                 <p>
@@ -290,8 +306,8 @@ export default function RequestsPage() {
                 </div>
               ) : (
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {can("requests.decide") && (<button className="btn-primary" onClick={() => approveContract(c)} disabled={Boolean(busy)}>
-                    <Check className="size-4" /> اعتماد وإرسال العقد
+                  {can("requests.decide") && (<button className="btn-primary" onClick={() => setSigning([c])} disabled={Boolean(busy)}>
+                    <Check className="size-4" /> اعتماد وتوقيع العقد
                   </button>)}
                   {c.pdf_path && (
                     <button
@@ -408,6 +424,17 @@ export default function RequestsPage() {
             </div>
           )}
         </div>
+      )}
+      {signing && (
+        <AssociationSignModal
+          contracts={signing}
+          onClose={() => setSigning(null)}
+          onDone={() => {
+            setSigning(null);
+            setSelected(new Set());
+            void load();
+          }}
+        />
       )}
     </div>
   );

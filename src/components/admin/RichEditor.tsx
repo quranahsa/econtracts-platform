@@ -117,7 +117,7 @@ export default function RichEditor({ value, onChange, fontSize = 15 }: Props) {
       </div>
       <div className="flex flex-wrap items-center gap-1.5 border-b border-gray-200 bg-gold-100/40 px-2 py-2">
         <span className="text-xs font-semibold text-gold-700">إدراج متغير:</span>
-        {[...CONTRACT_VARIABLES, { key: "التوقيع", label: "موضع التوقيع" }].map((v) => (
+        {[...CONTRACT_VARIABLES, { key: "التوقيع", label: "موضع التوقيع" }, { key: "توقيع_الجمعية", label: "موضع بيانات الجمعية وتوقيعها (يُعبّأ عند الاعتماد)" }].map((v) => (
           <button
             key={v.key}
             type="button"

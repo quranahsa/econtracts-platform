@@ -2,7 +2,7 @@ import "server-only";
 import type { DbClient as SupabaseClient } from "@/lib/db/client-types";
 import { newSecret, sha256 } from "./server-data";
 import { toPublicTemplate } from "./template-public";
-import { BUCKET_SIGNED, type AppSettings, type ContractVariable, type ContractTemplate, type PublicTemplate } from "./types";
+import { BUCKET_SIGNED, type AssociationSignatory, type AppSettings, type ContractTemplate, type ContractVariable, type PublicTemplate } from "./types";
 import {
   contractFileName,
   fillVariables,
@@ -38,6 +38,8 @@ export interface RegenPayload {
   year: number;
   role_name: string;
   national_id: string;
+  national_address: string | null;
+  association: (AssociationSignatory & { signed_at: string }) | null;
   uploads: Record<"pdf" | "image", { path: string; token: string }>;
   bucket: string;
 }
@@ -57,12 +59,15 @@ export async function currentSignedContract(sb: SupabaseClient, employeeId: stri
 /**
  * تطبيق التعديل على سجل الموظف وسجل العقد (الاسم/الجوال/البريد + اسم الملف).
  * يُرجع بيانات إعادة توليد ملف العقد إن أمكن (القالب لم يتغير منذ التوقيع).
+ * إن عدّل الموظف بنفسه (byEmployee) عقداً وقّعته الجمعية، يسقط توقيعها ويعود العقد للاعتماد:
+ * لا يُطبع توقيع الجمعية على بيانات لم تراجعها، ولا تُرسل صورة توقيعها إلى متصفح الموظف.
  */
 export async function applyEdit(
   sb: SupabaseClient,
   settings: AppSettings,
   employeeId: string,
   data: EditData,
+  opts: { byEmployee?: boolean } = {},
 ): Promise<{ contract: Record<string, unknown> | null; regen: RegenPayload | null }> {
   const { error } = await sb.from("employees").update({ full_name: data.full_name, phone: data.phone, email: data.email }).eq("id", employeeId);
   if (error) throw new Error("تعذر تحديث بيانات الموظف: " + error.message);
@@ -74,14 +79,33 @@ export async function applyEdit(
   c.file_name = file_name;
 
   // إعادة توليد الملف ممكنة فقط إذا كان القالب كما هو وقت التوقيع
-  if (!c.template_id || !c.signature_path || !c.pdf_path || !c.image_path) return { contract: c, regen: null };
-  const { data: t } = await sb.from("contract_templates").select("*").eq("id", c.template_id).maybeSingle();
-  const snapshot = c.template_snapshot as { updated_at?: string; variables?: ContractVariable[] } | null;
-  const snapVersion = snapshot?.updated_at;
-  if (!t || !snapVersion || (t as ContractTemplate).updated_at !== snapVersion) return { contract: c, regen: null };
-  const { data: sig } = await sb.storage.from(BUCKET_SIGNED).download(c.signature_path);
-  if (!sig) return { contract: c, regen: null };
-  const b64 = Buffer.from(await sig.arrayBuffer()).toString("base64");
+  const source = await loadRegenSource(sb, settings, c);
+  if (!source) return { contract: c, regen: null };
+
+  let association: RegenPayload["association"] = null;
+  if (c.assoc_signed_at && opts.byEmployee) {
+    const old = [c.pdf_path, c.image_path, c.assoc_signature_path].filter(Boolean) as string[];
+    const reset = {
+      approval_status: "pending",
+      pdf_path: c.original_pdf_path,
+      image_path: c.original_image_path,
+      original_pdf_path: null,
+      original_image_path: null,
+      assoc_name: null,
+      assoc_title: null,
+      assoc_signature_path: null,
+      assoc_signed_at: null,
+      assoc_signed_by: null,
+    };
+    const { error: re } = await sb.from("contracts").update(reset).eq("id", c.id);
+    if (re) throw new Error("تعذر تحديث العقد: " + re.message);
+    Object.assign(c, reset);
+    await sb.storage.from(BUCKET_SIGNED).remove(old);
+  } else if (c.assoc_signed_at) {
+    const sig = c.assoc_signature_path ? await readDataUrl(sb, c.assoc_signature_path) : null;
+    if (!sig) return { contract: c, regen: null };
+    association = { name: c.assoc_name, title: c.assoc_title, signature_data_url: sig, signed_at: c.assoc_signed_at };
+  }
 
   const uploads = {} as RegenPayload["uploads"];
   for (const [k, path] of [["pdf", c.pdf_path], ["image", c.image_path]] as const) {
@@ -92,16 +116,43 @@ export async function applyEdit(
   return {
     contract: c,
     regen: {
-      template: toPublicTemplate(t as ContractTemplate, { ...settings, contract_variables: snapshot?.variables ?? [] }),
-      signature_data_url: `data:${sig.type || "image/png"};base64,${b64}`,
+      template: source.template,
+      signature_data_url: source.signature_data_url,
       signed_at: c.signed_at,
       year: c.contract_year,
       role_name: c.role_name,
       national_id: c.national_id,
+      national_address: c.national_address ?? null,
+      association,
       uploads,
       bucket: BUCKET_SIGNED,
     },
   };
+}
+
+export async function readDataUrl(sb: SupabaseClient, path: string): Promise<string | null> {
+  const { data } = await sb.storage.from(BUCKET_SIGNED).download(path);
+  if (!data) return null;
+  return `data:${data.type || "image/png"};base64,${Buffer.from(await data.arrayBuffer()).toString("base64")}`;
+}
+
+/** القالب وتوقيع الموظف لإعادة إصدار العقد، أو null إن تغيّر القالب بعد التوقيع */
+export async function loadRegenSource(
+  sb: SupabaseClient,
+  settings: AppSettings,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  c: any,
+): Promise<{ template: PublicTemplate; signature_data_url: string } | null> {
+  if (!c.template_id || !c.signature_path || !c.pdf_path || !c.image_path) return null;
+  const { data: t } = await sb.from("contract_templates").select("*").eq("id", c.template_id).maybeSingle();
+  const snapshot = c.template_snapshot as { updated_at?: string; variables?: ContractVariable[] } | null;
+  const snapVersion = snapshot?.updated_at;
+  // نفس اللحظة قد تُقرأ بصيغتين (‎.614155+00:00 مع الوظيفة، و ‎.614Z مباشرة)، فتُقارن كوقت لا كنص
+  if (!t || !snapVersion || Date.parse((t as ContractTemplate).updated_at) !== Date.parse(snapVersion)) return null;
+  const signature_data_url = await readDataUrl(sb, c.signature_path);
+  if (!signature_data_url) return null;
+  // قيم المتغيرات الخاصة كما كانت وقت التوقيع
+  return { template: toPublicTemplate(t as ContractTemplate, { ...settings, contract_variables: snapshot?.variables ?? [] }), signature_data_url };
 }
 
 /** سرّ مؤقت يُسمح به بإنهاء رفع الملف المحدّث وإرسال الإشعار */
@@ -120,13 +171,15 @@ export async function notifyEditApproved(
   forceManual = false,
 ): Promise<NotifyResult> {
   const c = await currentSignedContract(sb, employeeId, settings.contract_year);
-  const links = c ? await contractLinks(sb, c) : null;
+  // عقد لم تعتمده الجمعية بعد لا يُرسل ملفه، ويصل بعد الاعتماد
+  const pending = c?.approval_status === "pending";
+  const links = c && !pending ? await contractLinks(sb, c) : null;
   const message = fillVariables(
     EDIT_APPROVED_MESSAGE,
     {
       الاسم: data.full_name,
       الجهة: settings.org_name,
-      سطر_العقد: links?.pdf ? ` نسخة عقدك المحدّثة: ${links.pdf}` : "",
+      سطر_العقد: links?.pdf ? ` نسخة عقدك المحدّثة: ${links.pdf}` : pending ? " ستصلك نسخة عقدك المحدّثة بعد اعتمادها." : "",
     },
     false,
   );

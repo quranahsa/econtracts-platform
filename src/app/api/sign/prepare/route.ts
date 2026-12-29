@@ -91,6 +91,8 @@ export async function POST(req: Request) {
       roleId = b.role_id;
     }
     if (!roleId) return errorJson("يرجى اختيار الوظيفة");
+    const unregistered = needsApproval;
+    if (settings.approval_required_all) needsApproval = true;
 
     const role = await loadRoleWithTemplate(roleId);
     if (!role || !role.is_active) return errorJson("الوظيفة غير متاحة");
@@ -169,6 +171,7 @@ export async function POST(req: Request) {
         email,
         national_address: nationalAddress,
         approval_status: needsApproval ? "pending" : "approved",
+        unregistered,
         role_name: role.name,
         folder_name: role.folder_name,
         file_name: fileName,

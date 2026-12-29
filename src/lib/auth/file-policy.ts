@@ -1,6 +1,7 @@
 import "server-only";
 import { query } from "@/lib/db/sql";
 import { currentAccess } from "@/lib/supabase/server";
+import { CONTRACT_FILE_COLUMNS } from "@/lib/types";
 import { hasPermission } from "./permissions";
 
 /** صلاحيات الوصول المباشر لملفات التخزين من لوحة التحكم */
@@ -12,6 +13,8 @@ export async function canReadFile(bucket: string, path: string): Promise<boolean
   if (bucket === "templates") return hasPermission(a, "roles.view");
   if (bucket === "backups") return hasPermission(a, "backups.manage");
   if (bucket !== "signed-contracts") return false;
+  // صورة توقيع الجمعية لا تُنزَّل منفردة (تظهر داخل العقد فقط)
+  if (path.startsWith("association/") || path.endsWith("-assoc-signature.png")) return false;
   if (hasPermission(a, "archive.view")) return true;
   if (!hasPermission(a, "requests.view")) return false;
   // من يراجع الطلبات فقط يفتح العقود التي تنتظر الاعتماد دون بقية الأرشيف
@@ -39,7 +42,7 @@ export async function canRemoveFiles(bucket: string, paths: string[]): Promise<b
     if (!hasPermission(a, ["archive.delete", "employees.delete"])) return false;
     // تُحذف الملفات بعد حذف سجلها، فلا يُسمح بحذف ملف ما زال مرتبطاً بعقد
     const r = await query(
-      `select 1 from contracts where pdf_path = any($1) or image_path = any($1) or signature_path = any($1) limit 1`,
+      `select 1 from contracts where ${CONTRACT_FILE_COLUMNS.map((c) => `${c} = any($1)`).join(" or ")} limit 1`,
       [paths],
     );
     return r.length === 0;

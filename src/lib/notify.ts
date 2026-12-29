@@ -99,10 +99,10 @@ export async function deliverSignedContract(
 ): Promise<void> {
   const { data: c } = await sb
     .from("contracts")
-    .select("id,employee_id,full_name,phone,role_name,contract_year,file_name,pdf_path,image_path,status,whatsapp_status")
+    .select("id,employee_id,full_name,phone,role_name,contract_year,file_name,pdf_path,image_path,status,whatsapp_status,approval_status")
     .eq("id", contractId)
     .maybeSingle();
-  if (!c || c.status !== "signed" || c.whatsapp_status === "sent") return;
+  if (!c || c.status !== "signed" || c.whatsapp_status === "sent" || c.approval_status === "pending") return;
   if (!settings.whatsapp_enabled || !settings.whatsapp_endpoint) {
     await sb.from("contracts").update({ whatsapp_status: "manual" }).eq("id", c.id);
     return;

@@ -60,6 +60,8 @@ export interface AppSettings {
   logo_on_contract?: boolean;
   contact_men?: string | null;
   contact_women?: string | null;
+  /** كل العقود تنتظر اعتماد الجمعية وتوقيعها (وإلا فعقود غير المسجلين فقط) */
+  approval_required_all?: boolean;
   contract_variables?: ContractVariable[];
 }
 
@@ -103,6 +105,12 @@ export interface ContractRow {
   national_address?: string | null;
   approval_status?: "approved" | "pending";
   signature_path?: string | null;
+  assoc_name?: string | null;
+  assoc_title?: string | null;
+  assoc_signature_path?: string | null;
+  assoc_signed_at?: string | null;
+  original_pdf_path?: string | null;
+  original_image_path?: string | null;
   role_name: string;
   folder_name: string;
   file_name: string;
@@ -144,5 +152,26 @@ export interface PublicConfig {
   roles: Array<Pick<JobRole, "id" | "name">>;
 }
 
+/** موقّع الجمعية (الطرف الأول) */
+export interface AssociationSignatory {
+  name: string;
+  title: string;
+  signature_data_url: string;
+}
+
 export const BUCKET_TEMPLATES = "templates";
 export const BUCKET_SIGNED = "signed-contracts";
+
+/** كل ملفات العقد في التخزين (لحذفها مع العقد) */
+export const CONTRACT_FILE_COLUMNS = [
+  "pdf_path",
+  "image_path",
+  "signature_path",
+  "assoc_signature_path",
+  "original_pdf_path",
+  "original_image_path",
+] as const;
+
+export function contractFiles(c: Partial<Record<(typeof CONTRACT_FILE_COLUMNS)[number], string | null>>): string[] {
+  return CONTRACT_FILE_COLUMNS.map((k) => c[k]).filter(Boolean) as string[];
+}

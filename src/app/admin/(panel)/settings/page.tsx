@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
+import AssociationCard from "@/components/admin/AssociationCard";
 import BackupsCard from "@/components/admin/BackupsCard";
 import SanadCard from "@/components/admin/SanadCard";
 import { Building2, ChevronLeft, ImagePlus, Loader2, MessageCircle, Save, Send, ShieldCheck, Trash2, Users } from "lucide-react";
@@ -304,6 +305,15 @@ function SettingsForm() {
           <input className="input" value={s.consent_text} onChange={(e) => set("consent_text", e.target.value)} />
         </Field>
       </Section>
+
+      <AssociationCard>
+        <Toggle
+          checked={Boolean(s.approval_required_all)}
+          onChange={(v) => set("approval_required_all", v)}
+          label="كل العقود تنتظر اعتماد الجمعية وتوقيعها قبل إرسالها"
+          hint="عند التعطيل: لا ينتظر الاعتماد إلا عقود غير المسجلين. يُحفظ بزر «حفظ الإعدادات» أعلى الصفحة"
+        />
+      </AssociationCard>
 
       <Section icon={ShieldCheck} title="التحقق من الموظفين">
         <Toggle

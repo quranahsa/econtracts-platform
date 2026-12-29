@@ -1,7 +1,6 @@
 import { applyEdit, cleanEditData, issueFinishSecret, notifyEditApproved, notifyEditRejected } from "@/lib/edit-apply";
-import { contractLinks, CONTRACT_REJECTED_MESSAGE, EDIT_LINK_MESSAGE, notifyEmployee } from "@/lib/notify";
-import { BUCKET_SIGNED } from "@/lib/types";
-import { messageVars } from "@/lib/whatsapp";
+import { CONTRACT_REJECTED_MESSAGE, EDIT_LINK_MESSAGE, notifyEmployee } from "@/lib/notify";
+import { BUCKET_SIGNED, contractFiles } from "@/lib/types";
 import { baseUrl, errorJson, isUuid, json, loadSettings, sha256 } from "@/lib/server-data";
 import { getServiceSupabase, requireAdmin } from "@/lib/supabase/server";
 import { fillVariables } from "@/lib/utils";
@@ -12,15 +11,15 @@ import { fillVariables } from "@/lib/utils";
  *  - finish: بعد رفع ملف العقد المحدّث: إرسال رسالة التأكيد للموظف
  *  - reject: رفض الطلب مع رسالة للموظف
  *  - link: إنشاء رابط تعديل مباشر (7 أيام، لمرة واحدة) وإرساله للموظف
- *  - approve_contract: اعتماد عقد وقّعه رقم هوية غير مسجل، ثم إرسال العقد للموظف
  *  - reject_contract: رفض العقد (حذفه وملفاته) مع رسالة للموظف
+ * اعتماد العقد بتوقيع الجمعية في ‎/api/admin/association
  */
 export async function POST(req: Request) {
   const adminId = await requireAdmin(["employees.edit", "requests.decide"]);
   if (!adminId) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   try {
     const b = (await req.json().catch(() => ({}))) as {
-      action?: "approve" | "finish" | "reject" | "link" | "approve_contract" | "reject_contract";
+      action?: "approve" | "finish" | "reject" | "link" | "reject_contract";
       contract_id?: string;
       id?: string;
       employee_id?: string;
@@ -57,52 +56,15 @@ export async function POST(req: Request) {
       return json({ ...wa, link });
     }
 
-    if (b.action === "approve_contract" || b.action === "reject_contract") {
+    if (b.action === "reject_contract") {
       if (!isUuid(b.contract_id)) return errorJson("العقد غير محدد");
       const { data: c } = await sb.from("contracts").select("*").eq("id", b.contract_id).maybeSingle();
       if (!c) return errorJson("العقد غير موجود", 404);
       if (c.approval_status !== "pending") return errorJson("تمت معالجة هذا العقد مسبقاً");
 
-      if (b.action === "approve_contract") {
-        const { error } = await sb
-          .from("contracts")
-          .update({ approval_status: "approved" })
-          .eq("id", c.id)
-          .eq("approval_status", "pending");
-        if (error) return errorJson("تعذر اعتماد العقد: " + error.message, 500);
-        if (c.status !== "signed") return json({ ok: true, channel: "manual", status: "manual" });
-        const media = await contractLinks(sb, c);
-        const message = fillVariables(
-          settings.whatsapp_contract_message,
-          messageVars({
-            name: c.full_name,
-            orgName: settings.org_name,
-            role: c.role_name,
-            year: c.contract_year,
-            contractUrl: media.pdf ?? "",
-            signUrl: `${baseUrl(req, settings)}/sign`,
-          }),
-          false,
-        );
-        const wa = await notifyEmployee(sb, settings, {
-          employeeId: c.employee_id,
-          contractId: c.id,
-          phone: c.phone,
-          message,
-          name: c.full_name,
-          media,
-          forceManual: manual,
-        });
-        await sb
-          .from("contracts")
-          .update({ whatsapp_status: wa.status, whatsapp_error: wa.error?.slice(0, 500) ?? null })
-          .eq("id", c.id);
-        return json(wa);
-      }
-
       // رفض: حذف العقد وملفاته، ثم إبلاغ الموظف
       const reason = (b.reason ?? "").trim().slice(0, 300);
-      const paths = [c.pdf_path, c.image_path, c.signature_path].filter(Boolean) as string[];
+      const paths = contractFiles(c);
       if (paths.length) await sb.storage.from(BUCKET_SIGNED).remove(paths);
       const { error } = await sb.from("contracts").delete().eq("id", c.id);
       if (error) return errorJson("تعذر حذف العقد: " + error.message, 500);

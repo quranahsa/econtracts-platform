@@ -165,8 +165,29 @@ alter table public.app_settings add column if not exists logo_on_contract boolea
 alter table public.app_settings add column if not exists whatsapp_text_body_template text not null default '{"phone":"{{phone}}","message":"{{message}}"}';
 alter table public.app_settings add column if not exists contact_men text;                     -- رقم تواصل الرجال (صفحة التوقيع والرئيسية)
 alter table public.app_settings add column if not exists contact_women text;                   -- رقم تواصل النساء
+alter table public.app_settings add column if not exists approval_required_all boolean not null default true;  -- كل العقود تنتظر اعتماد الجمعية وتوقيعها قبل إرسالها
 alter table public.app_settings add column if not exists contract_variables jsonb not null default '[]'::jsonb; -- متغيرات العقد الخاصة: [{key, value}]
 insert into public.app_settings (id) values (1) on conflict (id) do nothing;
+
+-- موقّع الجمعية الافتراضي (الطرف الأول): يُعبّأ تلقائياً عند الاعتماد ويمكن تغييره لكل عقد.
+-- في جدول مستقل حتى لا تُقرأ صورة التوقيع مع الإعدادات العامة
+create table if not exists public.association_signatory (
+  id             int primary key default 1 check (id = 1),
+  name           text not null default '',
+  title          text not null default '',
+  signature_path text,                       -- signed-contracts bucket
+  updated_at     timestamptz not null default now()
+);
+
+-- توقيع الجمعية على كل عقد (لقطة وقت الاعتماد)
+alter table public.contracts add column if not exists unregistered boolean;             -- وقّعه رقم هوية غير مسجل (null: عقد قبل هذا التحديث)
+alter table public.contracts add column if not exists assoc_name text;
+alter table public.contracts add column if not exists assoc_title text;
+alter table public.contracts add column if not exists assoc_signature_path text;
+alter table public.contracts add column if not exists assoc_signed_at timestamptz;
+alter table public.contracts add column if not exists assoc_signed_by uuid;
+alter table public.contracts add column if not exists original_pdf_path text;           -- نسخة الموظف قبل توقيع الجمعية
+alter table public.contracts add column if not exists original_image_path text;
 
 -- ---------------------------------------------------------------------
 -- 7) سجل رسائل واتساب

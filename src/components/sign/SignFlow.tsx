@@ -80,6 +80,7 @@ interface DoneState {
   image: Blob;
   whatsapp: { status: string; manual_url?: string };
   pendingApproval?: boolean;
+  unregistered?: boolean;
 }
 
 async function api<T>(url: string, body?: unknown): Promise<T> {
@@ -420,6 +421,7 @@ export default function SignFlow() {
         ok: boolean;
         file_name: string;
         pending_approval?: boolean;
+        unregistered?: boolean;
         whatsapp: { status: string; manual_url?: string };
       }>(
         "/api/sign/complete",
@@ -427,6 +429,7 @@ export default function SignFlow() {
       );
       setDone({ fileName: prep.file_name, pdf, image, whatsapp: done.whatsapp ?? { status: "manual" },
         pendingApproval: Boolean(done.pending_approval),
+        unregistered: Boolean(done.unregistered),
       });
       setStep("done");
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -838,7 +841,9 @@ export default function SignFlow() {
           <p className="mt-1 text-sm text-gray-500">
             شكراً لك {employeeInfo.name.split(" ")[0]}،{" "}
             {done.pendingApproval
-              ? "رقم هويتك غير مسجل لدينا، لذا رُفع عقدك كطلب إلى الموارد البشرية."
+              ? done.unregistered
+                ? "رقم هويتك غير مسجل لدينا، لذا رُفع عقدك كطلب إلى الموارد البشرية."
+                : "رُفع عقدك إلى إدارة الجمعية لاعتماده وتوقيعه."
               : "تم حفظ عقدك في أرشيف الموارد البشرية."}
           </p>
           <p className="mt-3 inline-block rounded-lg bg-gray-50 px-3 py-1.5 text-xs text-gray-600">
@@ -850,7 +855,7 @@ export default function SignFlow() {
             <div className="mt-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-right text-sm leading-6 text-amber-900">
               <Clock className="mt-0.5 size-5 shrink-0 text-amber-600" />
               <p>
-                بعد اعتماد الموارد البشرية ستصلك نسخة العقد على واتساب برقم {employeeInfo.phone}، ويمكنك أيضاً العودة
+                بعد الاعتماد ستصلك نسخة العقد موقّعة من الجمعية على واتساب برقم {employeeInfo.phone}، ويمكنك أيضاً العودة
                 إلى هذه الصفحة وإدخال رقم هويتك لتحميل العقد.
               </p>
             </div>

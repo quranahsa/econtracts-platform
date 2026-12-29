@@ -3,7 +3,7 @@ import type { ContractTemplate, ContractVariable } from "./types";
 import { CONTRACT_VARIABLES, escapeHtml } from "./utils";
 
 const TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g;
-const RESERVED = new Set<string>([...CONTRACT_VARIABLES.map((v) => v.key), "التوقيع"]);
+const RESERVED = new Set<string>([...CONTRACT_VARIABLES.map((v) => v.key), "التوقيع", "توقيع_الجمعية"]);
 
 /** المسافات تصبح شرطة سفلية مثل بقية المتغيرات */
 export function normalizeVariableKey(input: string): string {

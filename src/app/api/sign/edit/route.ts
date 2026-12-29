@@ -59,7 +59,7 @@ export async function POST(req: Request) {
     const data = cleanEditData(b, cc);
     if (typeof data === "string") return errorJson(data);
 
-    const { contract, regen } = await applyEdit(sb, settings, emp.id, data);
+    const { contract, regen } = await applyEdit(sb, settings, emp.id, data, { byEmployee: true });
     // الرابط لمرة واحدة
     await sb.from("employees").update({ edit_token: null, edit_token_expires_at: null }).eq("id", emp.id);
     const { data: reqRow } = await sb
