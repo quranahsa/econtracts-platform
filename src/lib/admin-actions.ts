@@ -233,7 +233,12 @@ async function callAssociation<T>(body?: Record<string, unknown>): Promise<T> {
 
 /** موقّع الجمعية الافتراضي المحفوظ في الإعدادات */
 export function loadSignatory() {
-  return callAssociation<{ name: string; title: string; signature_data_url: string | null }>();
+  return callAssociation<{ name: string; title: string; signature_data_url: string | null; stamp_data_url: string | null }>();
+}
+
+/** حفظ ختم الجمعية، أو حذفه بـ null */
+export function saveStamp(stamp: string | null) {
+  return callAssociation<{ ok: boolean }>({ action: "save_stamp", association: { stamp_data_url: stamp } });
 }
 
 export function saveSignatory(association: Omit<AssociationSignatory, "signature_data_url"> & { signature_data_url: string | null }) {

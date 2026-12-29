@@ -36,6 +36,7 @@ export interface AssociationInfo {
   title: string;
   date: string;
   signatureDataUrl: string;
+  stampDataUrl?: string | null;
 }
 
 export interface RenderInput {
@@ -127,6 +128,13 @@ function signatureHtml(sig: string | null | undefined, height = 90, minWidth = 2
 const tableRow = (k: string, valueHtml: string) =>
   `<tr><th style="width:32%;text-align:right;background:#f3f6f5;border:1px solid #cfd8d5;padding:6px 10px;font-weight:600;color:#14453d">${k}</th><td style="border:1px solid #cfd8d5;padding:6px 10px">${valueHtml}</td></tr>`;
 
+/** توقيع الجمعية وبجانبه ختمها (نحو 3 سم) إن أُضيف عند الاعتماد */
+function signedAndStamped(a: AssociationInfo, size: number): string {
+  if (!a.stampDataUrl) return signatureHtml(a.signatureDataUrl, size);
+  const img = "display:inline-block;vertical-align:middle;width:auto;height:auto";
+  return `<img src="${a.signatureDataUrl}" alt="التوقيع" style="${img};max-height:${size}px;max-width:175px" /><img src="${a.stampDataUrl}" alt="الختم" style="${img};max-height:113px;max-width:125px;margin-right:8px" />`;
+}
+
 /** جدول بيانات الطرف الأول وتوقيعه (data-keep: لا يُقطع بين صفحتين) */
 function associationHtml(a: AssociationInfo, size: number): string {
   return `
@@ -137,7 +145,7 @@ function associationHtml(a: AssociationInfo, size: number): string {
           ${tableRow("الاسم", escapeHtml(a.name))}
           ${tableRow("المسمى الوظيفي", escapeHtml(a.title))}
           ${tableRow("تاريخ الاعتماد", escapeHtml(a.date))}
-          ${tableRow("التوقيع", signatureHtml(a.signatureDataUrl, size))}
+          ${tableRow(a.stampDataUrl ? "التوقيع والختم" : "التوقيع", signedAndStamped(a, size))}
         </table>
       </div>`;
 }
@@ -192,7 +200,7 @@ function closingHtml(input: RenderInput, size: number, firstParty: boolean): str
             firstParty
               ? `<div style="${title}">الطرف الأول</div>
           ${rep?.title ? `<div style="${line}">${escapeHtml(rep.title)}</div>` : blank("الوظيفة")}
-          <div style="${line}">${a ? signatureHtml(a.signatureDataUrl, size) : pending}</div>
+          <div style="${line}">${a ? signedAndStamped(a, size) : pending}</div>
           ${rep?.name ? `<div style="${line}">${escapeHtml(rep.name)}</div>` : blank("الاسم")}`
               : ""
           }

@@ -195,6 +195,8 @@ alter table public.contracts add column if not exists unregistered boolean;     
 alter table public.contracts add column if not exists assoc_name text;
 alter table public.contracts add column if not exists assoc_title text;
 alter table public.contracts add column if not exists assoc_signature_path text;
+alter table public.contracts add column if not exists assoc_stamp_path text;            -- ختم الجمعية كما طُبع على العقد
+alter table public.association_signatory add column if not exists stamp_path text;       -- ختم الجمعية المحفوظ (signed-contracts bucket)
 alter table public.contracts add column if not exists assoc_signed_at timestamptz;
 alter table public.contracts add column if not exists assoc_signed_by uuid;
 alter table public.contracts add column if not exists original_pdf_path text;           -- نسخة الموظف قبل توقيع الجمعية

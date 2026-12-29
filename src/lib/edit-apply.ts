@@ -84,7 +84,7 @@ export async function applyEdit(
 
   let association: RegenPayload["association"] = null;
   if (c.assoc_signed_at && opts.byEmployee) {
-    const old = [c.pdf_path, c.image_path, c.assoc_signature_path].filter(Boolean) as string[];
+    const old = [c.pdf_path, c.image_path, c.assoc_signature_path, c.assoc_stamp_path].filter(Boolean) as string[];
     const reset = {
       approval_status: "pending",
       pdf_path: c.original_pdf_path,
@@ -94,6 +94,7 @@ export async function applyEdit(
       assoc_name: null,
       assoc_title: null,
       assoc_signature_path: null,
+      assoc_stamp_path: null,
       assoc_signed_at: null,
       assoc_signed_by: null,
     };
@@ -103,8 +104,10 @@ export async function applyEdit(
     await sb.storage.from(BUCKET_SIGNED).remove(old);
   } else if (c.assoc_signed_at) {
     const sig = c.assoc_signature_path ? await readDataUrl(sb, c.assoc_signature_path) : null;
-    if (!sig) return { contract: c, regen: null };
-    association = { name: c.assoc_name, title: c.assoc_title, signature_data_url: sig, signed_at: c.assoc_signed_at };
+    const stamp = c.assoc_stamp_path ? await readDataUrl(sb, c.assoc_stamp_path) : null;
+    // لا يُعاد إصدار عقد مختوم بلا ختمه
+    if (!sig || (c.assoc_stamp_path && !stamp)) return { contract: c, regen: null };
+    association = { name: c.assoc_name, title: c.assoc_title, signature_data_url: sig, stamp_data_url: stamp, signed_at: c.assoc_signed_at };
   }
 
   const uploads = {} as RegenPayload["uploads"];

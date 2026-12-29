@@ -13,8 +13,8 @@ export async function canReadFile(bucket: string, path: string): Promise<boolean
   if (bucket === "templates") return hasPermission(a, "roles.view");
   if (bucket === "backups") return hasPermission(a, "backups.manage");
   if (bucket !== "signed-contracts") return false;
-  // صورة توقيع الجمعية لا تُنزَّل منفردة (تظهر داخل العقد فقط)
-  if (path.startsWith("association/") || path.endsWith("-assoc-signature.png")) return false;
+  // صورة توقيع الجمعية وختمها لا تُنزَّل منفردة (تظهر داخل العقد فقط)
+  if (path.startsWith("association/") || /-assoc-(signature|stamp)\.png$/.test(path)) return false;
   if (a.gender_scope) {
     const own = await query(
       `select 1 from contracts c join employees e on e.id = c.employee_id

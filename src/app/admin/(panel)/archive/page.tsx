@@ -68,7 +68,7 @@ export default function ArchivePage() {
         );
       let data: ContractRow[];
       try {
-        data = await fetchWith(cols + ",national_address,approval_status,assoc_name,assoc_title,assoc_signature_path,assoc_signed_at,original_pdf_path,original_image_path");
+        data = await fetchWith(cols + ",national_address,approval_status,assoc_name,assoc_title,assoc_signature_path,assoc_stamp_path,assoc_signed_at,original_pdf_path,original_image_path");
       } catch {
         // قبل تطبيق 006: بدون أعمدة الاعتماد والعنوان
         data = await fetchWith(cols);

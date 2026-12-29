@@ -14,6 +14,7 @@ import { messageVars } from "@/lib/whatsapp";
  * توقيع الجمعية (الطرف الأول):
  *  - GET: بيانات الموقّع الافتراضي (تُعبّأ في نافذة الاعتماد)
  *  - save: حفظ الموقّع الافتراضي من الإعدادات
+ *  - save_stamp: حفظ ختم الجمعية أو حذفه
  *  - prepare: ما يلزم متصفح المشرف لإصدار ملف العقد بتوقيع الجمعية + روابط الرفع
  *  - finish: بعد الرفع: اعتماد العقد وتسجيل بيانات الموقّع، ثم إرسال النسخة للموظف
  */
@@ -22,9 +23,20 @@ interface Row {
   name: string;
   title: string;
   signature_path: string | null;
+  stamp_path: string | null;
 }
 
 const MAX_SIGNATURE = 2 * 1024 * 1024;
+
+/** صورة PNG مرسلة كنص. تُرجع null إن لم تُرسل، أو رسالة خطأ */
+function decodePng(url: string | null | undefined, what: string): Buffer | string | null {
+  if (!url) return null;
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(url));
+  const png = m ? Buffer.from(m[1], "base64") : null;
+  if (!png || png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") return `صورة ${what} غير صالحة`;
+  if (png.length > MAX_SIGNATURE) return `حجم صورة ${what} كبير جداً`;
+  return png;
+}
 
 function cleanRepresentative(raw: Partial<AssociationSignatory> | undefined): string | { name: string; title: string } {
   const name = normalizeName(String(raw?.name ?? "")).slice(0, 120);
@@ -38,11 +50,9 @@ function cleanRepresentative(raw: Partial<AssociationSignatory> | undefined): st
 function cleanSignatory(raw: Partial<AssociationSignatory> | undefined): string | { name: string; title: string; png: Buffer } {
   const who = cleanRepresentative(raw);
   if (typeof who === "string") return who;
-  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(raw?.signature_data_url ?? ""));
-  if (!m) return "أضف توقيع الجمعية واحفظه أولاً";
-  const png = Buffer.from(m[1], "base64");
-  if (png.length > MAX_SIGNATURE) return "حجم صورة التوقيع كبير جداً";
-  if (png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") return "صورة التوقيع غير صالحة";
+  const png = decodePng(raw?.signature_data_url, "التوقيع");
+  if (!png) return "أضف توقيع الجمعية واحفظه أولاً";
+  if (typeof png === "string") return png;
   return { ...who, png };
 }
 
@@ -58,11 +68,12 @@ export async function GET() {
   // محرر العقود يحتاج الاسم والوظيفة للمعاينة، لا صورة التوقيع
   if (!full && !(await requireAdmin("roles.view"))) return errorJson("ليس لديك صلاحية لهذا الإجراء", 403);
   try {
-    const [r] = await query<Row>(`select name, title, signature_path from association_signatory where id = 1`);
+    const [r] = await query<Row>(`select name, title, signature_path, stamp_path from association_signatory where id = 1`);
     return json({
       name: r?.name ?? "",
       title: r?.title ?? "",
       signature_data_url: full && r?.signature_path ? await readDataUrl(getServiceSupabase(), r.signature_path) : null,
+      stamp_data_url: full && r?.stamp_path ? await readDataUrl(getServiceSupabase(), r.stamp_path) : null,
     });
   } catch (e) {
     return errorJson(e instanceof Error ? e.message : "خطأ في الخادم", 500);
@@ -72,7 +83,7 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const b = (await req.json().catch(() => ({}))) as {
-      action?: "save" | "prepare" | "finish";
+      action?: "save" | "save_stamp" | "prepare" | "finish";
       contract_id?: string;
       association?: Partial<AssociationSignatory>;
       signed_at?: string;
@@ -81,7 +92,7 @@ export async function POST(req: Request) {
       send?: boolean;
       force_manual?: boolean;
     };
-    const adminId = await requireAdmin(b.action === "save" ? "settings.manage" : "requests.decide");
+    const adminId = await requireAdmin(b.action === "save" || b.action === "save_stamp" ? "settings.manage" : "requests.decide");
     if (!adminId) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
 
     if (b.action === "save") {
@@ -112,6 +123,21 @@ export async function POST(req: Request) {
       return json({ ok: true });
     }
 
+    if (b.action === "save_stamp") {
+      const png = decodePng(b.association?.stamp_data_url, "الختم");
+      if (typeof png === "string") return errorJson(png);
+      const [prev] = await query<Row>(`select stamp_path from association_signatory where id = 1`);
+      const path = png ? `association/stamp-${randomBytes(16).toString("hex")}.png` : null;
+      if (png && path) await putObject(BUCKET_SIGNED, path, new Uint8Array(png), "image/png");
+      await query(
+        `insert into association_signatory (id, stamp_path) values (1, $1)
+         on conflict (id) do update set stamp_path = excluded.stamp_path, updated_at = now()`,
+        [path],
+      );
+      if (prev?.stamp_path) await deleteObjects(BUCKET_SIGNED, [prev.stamp_path]).catch(() => undefined);
+      return json({ ok: true });
+    }
+
     if (b.action !== "prepare" && b.action !== "finish") return errorJson("إجراء غير معروف");
     if (!isUuid(b.contract_id)) return errorJson("العقد غير محدد");
     const sb = getServiceSupabase();
@@ -128,6 +154,7 @@ export async function POST(req: Request) {
       pdf: `${base}-a${key}.pdf`,
       image: `${base}-a${key}.jpg`,
       signature: `${base}-a${key}-assoc-signature.png`,
+      stamp: `${base}-a${key}-assoc-stamp.png`,
     });
 
     if (b.action === "prepare") {
@@ -176,6 +203,8 @@ export async function POST(req: Request) {
     // finish
     const a = cleanSignatory(b.association);
     if (typeof a === "string") return errorJson(a);
+    const stamp = decodePng(b.association?.stamp_data_url, "الختم");
+    if (typeof stamp === "string") return errorJson(stamp);
     if (!/^[0-9a-f]{12}$/.test(b.key ?? "")) return errorJson("طلب غير صحيح");
     if (b.version !== fingerprint(c)) return errorJson("تغيّرت بيانات العقد أثناء الاعتماد، أعد المحاولة", 409);
     // التاريخ المطبوع في العقد هو نفسه المسجل (ضمن ساعة من الآن)
@@ -185,16 +214,17 @@ export async function POST(req: Request) {
     const uploaded = await Promise.all([objectExists(BUCKET_SIGNED, paths.pdf), objectExists(BUCKET_SIGNED, paths.image)]);
     if (!uploaded.every(Boolean)) return errorJson("لم يكتمل رفع ملف العقد، أعد المحاولة");
     await putObject(BUCKET_SIGNED, paths.signature, new Uint8Array(a.png), "image/png");
+    if (stamp) await putObject(BUCKET_SIGNED, paths.stamp, new Uint8Array(stamp), "image/png");
     const done = await query(
       `update contracts set approval_status = 'approved', assoc_name = $2, assoc_title = $3, assoc_signature_path = $4,
               assoc_signed_at = $5, assoc_signed_by = $6, original_pdf_path = pdf_path, original_image_path = image_path,
-              pdf_path = $7, image_path = $8
+              pdf_path = $7, image_path = $8, assoc_stamp_path = $13
         where id = $1 and assoc_signed_at is null and status = 'signed'
           and approval_status = $9 and pdf_path = $10 and full_name = $11 and phone = $12
         returning id`,
       [
         c.id, a.name, a.title, paths.signature, signedAt.toISOString(), adminId, paths.pdf, paths.image,
-        c.approval_status, c.pdf_path, c.full_name, c.phone,
+        c.approval_status, c.pdf_path, c.full_name, c.phone, stamp ? paths.stamp : null,
       ],
     );
     if (!done.length) return errorJson("تغيّر العقد أثناء الاعتماد، حدّث الصفحة وأعد المحاولة", 409);

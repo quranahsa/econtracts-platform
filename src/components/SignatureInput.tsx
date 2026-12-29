@@ -191,6 +191,9 @@ async function processSignatureImage(file: File): Promise<string> {
     c.width = w;
     c.height = h;
     const ctx = c.getContext("2d", { willReadFrequently: true })!;
+    // صورة بخلفية شفافة: الشفاف يُقرأ أبيض لا أسود
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
     const data = ctx.getImageData(0, 0, w, h);
     const d = data.data;

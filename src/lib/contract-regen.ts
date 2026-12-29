@@ -101,6 +101,7 @@ export async function regenerateAndUpload(
           title: regen.association.title,
           date: formatGregorian(new Date(regen.association.signed_at)),
           signatureDataUrl: regen.association.signature_data_url,
+          stampDataUrl: regen.association.stamp_data_url,
         }
       : null,
   });
@@ -164,6 +165,7 @@ export async function buildAssociationFiles(
     title: signatory.title,
     date: formatGregorian(signedAt),
     signatureDataUrl: signatory.signature_data_url,
+    stampDataUrl: signatory.stamp_data_url,
   };
   if (p.template && p.signature_data_url) {
     return regenerateContractFiles({

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Loader2, PenLine, Save } from "lucide-react";
+import StampInput from "@/components/admin/StampInput";
 import SignatureInput from "@/components/SignatureInput";
 import { toast } from "@/components/admin/toast";
 import { loadSignatory, saveSignatory } from "@/lib/admin-actions";
@@ -10,6 +11,7 @@ export default function AssociationCard({ children }: { children?: React.ReactNo
   const [name, setName] = useState("");
   const [title, setTitle] = useState("");
   const [signature, setSignature] = useState<string | null>(null);
+  const [stamp, setStamp] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -19,6 +21,7 @@ export default function AssociationCard({ children }: { children?: React.ReactNo
         setName(s.name);
         setTitle(s.title);
         setSignature(s.signature_data_url);
+        setStamp(s.stamp_data_url);
       })
       .catch((e) => toast((e as Error).message, "error"))
       .finally(() => setLoading(false));
@@ -63,6 +66,7 @@ export default function AssociationCard({ children }: { children?: React.ReactNo
           <button className="btn-primary" onClick={save} disabled={saving || !name.trim() || !title.trim()}>
             {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} حفظ بيانات الموقّع
           </button>
+          <StampInput value={stamp} onChange={setStamp} />
         </>
       )}
     </section>

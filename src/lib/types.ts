@@ -117,6 +117,7 @@ export interface ContractRow {
   assoc_name?: string | null;
   assoc_title?: string | null;
   assoc_signature_path?: string | null;
+  assoc_stamp_path?: string | null;
   assoc_signed_at?: string | null;
   original_pdf_path?: string | null;
   original_image_path?: string | null;
@@ -186,6 +187,8 @@ export interface AssociationSignatory {
   name: string;
   title: string;
   signature_data_url: string;
+  /** ختم الجمعية (اختياري) */
+  stamp_data_url?: string | null;
 }
 
 export const BUCKET_TEMPLATES = "templates";
@@ -197,6 +200,7 @@ export const CONTRACT_FILE_COLUMNS = [
   "image_path",
   "signature_path",
   "assoc_signature_path",
+  "assoc_stamp_path",
   "original_pdf_path",
   "original_image_path",
 ] as const;

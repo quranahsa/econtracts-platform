@@ -21,6 +21,8 @@ export default function AssociationSignModal({ contracts, alreadyApproved, onClo
   const [name, setName] = useState("");
   const [title, setTitle] = useState("");
   const [signature, setSignature] = useState<string | null>(null);
+  const [stamp, setStamp] = useState<string | null>(null);
+  const [useStamp, setUseStamp] = useState(true);
   const [send, setSend] = useState(true);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -34,6 +36,7 @@ export default function AssociationSignModal({ contracts, alreadyApproved, onClo
         setName(s.name);
         setTitle(s.title);
         setSignature(s.signature_data_url);
+        setStamp(s.stamp_data_url);
       })
       .catch((e) => toast((e as Error).message, "error"))
       .finally(() => setLoading(false));
@@ -41,7 +44,7 @@ export default function AssociationSignModal({ contracts, alreadyApproved, onClo
 
   const submit = async () => {
     if (!signature) return;
-    const association = { name: name.trim(), title: title.trim(), signature_data_url: signature };
+    const association = { name: name.trim(), title: title.trim(), signature_data_url: signature, stamp_data_url: useStamp ? stamp : null };
     const errors: string[] = [];
     let ok = 0;
     for (const [i, c] of contracts.entries()) {
@@ -111,6 +114,14 @@ export default function AssociationSignModal({ contracts, alreadyApproved, onClo
             <p className="label">التوقيع</p>
             <SignatureInput value={signature} onChange={setSignature} disabled={Boolean(busy)} savedText="التوقيع جاهز" />
           </div>
+          {stamp && (
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input id="use-stamp" type="checkbox" className="size-4 accent-brand-600" checked={useStamp} onChange={(e) => setUseStamp(e.target.checked)} disabled={Boolean(busy)} />
+              إضافة ختم الجمعية بجانب التوقيع
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={stamp} alt="ختم الجمعية" className="h-12 max-w-20 object-contain" />
+            </label>
+          )}
           <label className="flex items-start gap-2 text-sm text-gray-700">
             <input type="checkbox" className="mt-1 size-4 accent-brand-600" checked={send} onChange={(e) => setSend(e.target.checked)} disabled={Boolean(busy)} />
             <span>
