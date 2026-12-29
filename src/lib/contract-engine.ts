@@ -172,6 +172,8 @@ function closingHtml(input: RenderInput, size: number, firstParty: boolean): str
   const { employee, signatureDataUrl, association: a } = input;
   // قبل الاعتماد: ممثل الجمعية من الإعدادات، وبعده من وقّع فعلاً
   const rep = a ?? (input.template.layout >= 3 ? input.template.representative : null);
+  // قبل الاعتماد يبقى مكان الاسم والوظيفة ظاهراً ولو لم يُسجَّلا في الإعدادات
+  const blank = (label: string) => (!a && input.template.layout >= 3 ? `<div style="margin:0 0 6px;color:#6b7280">${label} / ....................</div>` : "");
   const cell = "width:50%;border:0;padding:0 8px;vertical-align:top";
   const line = "margin:0 0 6px";
   const title = "font-weight:700;font-size:1.1em;margin:0 0 6px;text-align:center";
@@ -189,9 +191,9 @@ function closingHtml(input: RenderInput, size: number, firstParty: boolean): str
           ${
             firstParty
               ? `<div style="${title}">الطرف الأول</div>
-          ${rep?.title ? `<div style="${line}">${escapeHtml(rep.title)}</div>` : ""}
+          ${rep?.title ? `<div style="${line}">${escapeHtml(rep.title)}</div>` : blank("الوظيفة")}
           <div style="${line}">${a ? signatureHtml(a.signatureDataUrl, size) : pending}</div>
-          ${rep?.name ? `<div style="${line}">${escapeHtml(rep.name)}</div>` : ""}`
+          ${rep?.name ? `<div style="${line}">${escapeHtml(rep.name)}</div>` : blank("الاسم")}`
               : ""
           }
         </td>

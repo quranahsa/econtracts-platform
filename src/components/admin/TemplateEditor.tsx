@@ -16,6 +16,7 @@ import {
   Upload,
 } from "lucide-react";
 import { PageHeader, useAdmin } from "./AdminShell";
+import RepresentativeFields from "./RepresentativeFields";
 import RichEditor from "./RichEditor";
 import ContractPreview from "@/components/ContractPreview";
 import { toast } from "./toast";
@@ -78,9 +79,13 @@ export default function TemplateEditor() {
 
   // ممثل الجمعية (undefined: لم يُحمَّل بعد)
   const [savedRep, setSavedRep] = useState<Representative | null | undefined>(undefined);
+  const [hasSignature, setHasSignature] = useState(false);
   useEffect(() => {
     loadSignatory()
-      .then((s) => setSavedRep({ name: s.name, title: s.title }))
+      .then((s) => {
+        setSavedRep({ name: s.name, title: s.title });
+        setHasSignature(Boolean(s.signature_data_url));
+      })
       .catch((e) => toast("تعذر تحميل بيانات ممثل الجمعية: " + (e as Error).message, "error"));
   }, []);
   const contractVars = useMemo(() => withRepresentative(settings.contract_variables, savedRep ?? null), [settings.contract_variables, savedRep]);
@@ -548,11 +553,11 @@ export default function TemplateEditor() {
                     )}
                     {checks.noRep && (
                       <div>
-                        لم يُسجَّل اسم ممثل الجمعية ووظيفته، فلن يظهرا في خاتمة العقد. أضفهما من{" "}
-                        <Link href="/admin/settings" className="font-semibold underline">
-                          الإعدادات، توقيع الجمعية
-                        </Link>
-                        .
+                        لم يُسجَّل اسم ممثل الجمعية ووظيفته، فمكانهما فارغ في خاتمة العقد. اكتبهما في{" "}
+                        <a href="#representative" className="font-semibold underline">
+                          خانة ممثل الجمعية
+                        </a>{" "}
+                        أسفل هذه البطاقة.
                       </div>
                     )}
                     {checks.unknown.length > 0 && (
@@ -636,6 +641,9 @@ export default function TemplateEditor() {
                   </button>
                 ))}
               </div>
+              {savedRep !== undefined && (
+                <RepresentativeFields initial={savedRep ?? { name: "", title: "" }} hasSignature={hasSignature} onSaved={setSavedRep} />
+              )}
               {(tpl.signature_placement ?? "table") === "table" ? (
                 <label className="block text-xs text-gray-500">
                   حجم التوقيع: <b className="text-gray-800">{tpl.signature_size ?? 90}px</b>
