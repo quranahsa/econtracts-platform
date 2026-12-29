@@ -22,7 +22,7 @@ export async function loadSettings(): Promise<AppSettings> {
   return { ...s };
 }
 
-export { logoUrl, toPublicTemplate } from "./template-public";
+export { logoUrl, templateLetterhead, toPublicTemplate } from "./template-public";
 
 export interface RoleWithTemplate {
   id: string;

@@ -43,6 +43,14 @@ export async function GET(req: Request) {
       if (!o) return errorJson("تعذر تحميل الشعار", 404);
       return send(o, "image/png");
     }
+    if (kind === "letterhead") {
+      // بمسارها لا من الإعدادات: العقود الموقّعة على كليشة سابقة يُعاد إصدارها بها
+      const path = url.searchParams.get("v") ?? "";
+      if (!/^branding\/letterhead-\d+\.jpg$/.test(path)) return errorJson("غير موجود", 404);
+      const o = await asset(path);
+      if (!o) return errorJson("تعذر تحميل الكليشة", 404);
+      return send(o, "image/jpeg");
+    }
     if (!isUuid(templateId) || (kind !== "bg" && kind !== "page")) return errorJson("طلب غير صحيح");
 
     const t = await cached(`tpl-assets:${templateId}`, { ttl: 60_000, tables: ["contract_templates"] }, async () => {

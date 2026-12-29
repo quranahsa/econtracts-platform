@@ -62,6 +62,11 @@ export interface AppSettings {
   whatsapp_reminder_message: string;
   logo_path?: string | null;
   logo_on_contract?: boolean;
+  /** الكليشة العامة خلف كل عقود المحرر التي ليس لها كليشة خاصة */
+  letterhead_enabled?: boolean;
+  /** كليشة مرفوعة (bucket templates)، وإلا فالكليشة المضمّنة في المنصة */
+  letterhead_path?: string | null;
+  letterhead_margins?: Margins | null;
   contact_men?: string | null;
   contact_women?: string | null;
   /** كل العقود تنتظر اعتماد الجمعية وتوقيعها (وإلا فعقود غير المسجلين فقط) */
@@ -124,6 +129,15 @@ export interface ContractRow {
   whatsapp_status: string | null;
 }
 
+/** 2: خاتمة التوقيعات في عمودين، وترقيم البنود في عمود مستقل */
+export const LAYOUT = 2;
+
+/** الكليشة العامة والمساحة المحجوزة لرأسها وتذييلها (مم) */
+export interface Letterhead {
+  url: string;
+  margins: Margins;
+}
+
 /** القالب كما يُرسل لواجهة الموظف (بدون مسارات التخزين) */
 export interface PublicTemplate {
   id: string;
@@ -139,6 +153,10 @@ export interface PublicTemplate {
   background_url: string | null;
   page_urls: string[];
   version: string;
+  /** إصدار شكل العقد (LAYOUT): العقد الموقّع يُعاد إصداره بالشكل الذي وُقّع به */
+  layout: number;
+  /** الكليشة العامة إن كانت هي الخلفية (margins أعلاه تشمل مساحتها) */
+  letterhead?: Letterhead | null;
   /** شعار الجمعية أعلى العقد (لقوالب المحرر بدون كليشة) */
   logo_url?: string | null;
 }

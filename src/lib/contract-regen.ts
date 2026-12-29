@@ -4,7 +4,7 @@
  * يُستخدم نفس القالب (بشرط عدم تغيّره منذ التوقيع) ونفس صورة التوقيع وتاريخ التوقيع الأصلي.
  */
 import { appendApprovalPage, pagesToImage, pagesToPdf, releasePages, renderContractPages, type AssociationInfo } from "./contract-engine";
-import type { AssociationSignatory, PublicTemplate } from "./types";
+import type { AssociationSignatory, Letterhead, PublicTemplate } from "./types";
 import { buildContractVars, displayPhone, formatGregorian } from "./utils";
 
 export interface RegenInput {
@@ -136,6 +136,8 @@ export interface AssociationPrepare {
   signature_data_url: string | null;
   original: { pdf: string; image: string } | null;
   logo_url: string;
+  /** كليشة العقد الموقّع، لصفحة الاعتماد */
+  letterhead: Letterhead | null;
   contract: {
     full_name: string;
     national_id: string;
@@ -188,5 +190,6 @@ export async function buildAssociationFiles(
     association,
     { name: c.full_name, nationalId: c.national_id, role: c.role_name, year: c.year, signedDate: formatGregorian(new Date(c.signed_at)) },
     p.logo_url,
+    p.letterhead,
   );
 }

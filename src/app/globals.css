@@ -87,6 +87,7 @@ html.signing-lock body {
 }
 
 .rich-content {
+  font-family: "Noto Naskh Arabic", var(--font-sans);
   line-height: 1.9;
 }
 .rich-content h1 { font-size: 1.6em; font-weight: 700; margin: 0 0 .5em; }

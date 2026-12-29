@@ -17,15 +17,19 @@ import {
   RemoveFormatting,
   Underline,
   Undo2,
+  WandSparkles,
 } from "lucide-react";
 import { CONTRACT_VARIABLES } from "@/lib/utils";
 import { sanitizeHtml } from "@/lib/contract-engine";
+import { looksUntidy, plainToHtml, tidyContractHtml } from "@/lib/tidy-html";
 import CustomVariablesModal from "./CustomVariablesModal";
 import { useAdmin } from "./AdminShell";
 
 interface Props {
   value: string;
   onChange: (html: string) => void;
+  /** بعد لصق نص من عدة فقرات أو الضغط على «ترتيب النص» */
+  onTidied: (html: string) => void;
   fontSize?: number;
 }
 
@@ -33,7 +37,7 @@ interface Props {
  * محرر نصوص متقدم (contentEditable) مع شريط أدوات وإدراج المتغيرات الديناميكية.
  * يحفظ HTML يتم دمج المتغيرات فيه وقت التوقيع.
  */
-export default function RichEditor({ value, onChange, fontSize = 15 }: Props) {
+export default function RichEditor({ value, onChange, onTidied, fontSize = 15 }: Props) {
   const { settings } = useAdmin();
   const [managing, setManaging] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -80,6 +84,28 @@ export default function RichEditor({ value, onChange, fontSize = 15 }: Props) {
     emit();
   };
 
+  /** لصق نظيف: بنية النص فقط (عناوين وقوائم وعريض) دون خطوط المصدر وألوانه */
+  const paste = (html: string) => {
+    const clean = tidyContractHtml(sanitizeHtml(html));
+    const blocks = clean.match(/<(p|h2|h3|li|table)\b/g)?.length ?? 0;
+    if (blocks <= 1) {
+      // سطر واحد يدخل في مكان المؤشر دون فقرة جديدة
+      document.execCommand("insertHTML", false, clean.replace(/^<(p|h2|h3)\b[^>]*>([\s\S]*)<\/\1>$/, "$2"));
+      return emit();
+    }
+    const el = ref.current!;
+    const sel = window.getSelection();
+    const all = !el.textContent?.trim() || (sel?.toString().trim() ?? "") === el.innerText.trim();
+    if (all) el.innerHTML = clean;
+    else {
+      document.execCommand("insertHTML", false, clean);
+      // المتصفح يضيف خطوطاً وأحجاماً للحفاظ على شكل السطر الذي لُصق فيه
+      if (looksUntidy(el.innerHTML)) el.innerHTML = tidyContractHtml(el.innerHTML);
+    }
+    lastHtml.current = el.innerHTML;
+    onTidied(el.innerHTML);
+  };
+
   const tools: Array<[typeof Bold, string, () => void]> = [
     [Undo2, "تراجع", () => exec("undo")],
     [Redo2, "إعادة", () => exec("redo")],
@@ -96,6 +122,7 @@ export default function RichEditor({ value, onChange, fontSize = 15 }: Props) {
     [AlignLeft, "محاذاة لليسار", () => exec("justifyLeft")],
     [AlignJustify, "ضبط", () => exec("justifyFull")],
     [RemoveFormatting, "إزالة التنسيق", () => exec("removeFormat")],
+    [WandSparkles, "ترتيب النص", () => onTidied(tidyContractHtml(ref.current?.innerHTML ?? ""))],
   ];
 
   return (
@@ -167,11 +194,10 @@ export default function RichEditor({ value, onChange, fontSize = 15 }: Props) {
         onPaste={(e) => {
           // لصق نص منسق بشكل آمن
           const html = e.clipboardData.getData("text/html");
-          if (html) {
-            e.preventDefault();
-            document.execCommand("insertHTML", false, sanitizeHtml(html));
-            emit();
-          }
+          const text = e.clipboardData.getData("text/plain");
+          if (!html && !text) return;
+          e.preventDefault();
+          paste(html || plainToHtml(text));
         }}
       />
       {managing && <CustomVariablesModal currentHtml={value} onClose={() => setManaging(false)} />}

@@ -1,5 +1,5 @@
 /** المتغيرات الخاصة التي تضيفها الإدارة لنصوص العقود — مشترك بين الخادم والمتصفح */
-import type { ContractTemplate, ContractVariable } from "./types";
+import { LAYOUT, type ContractTemplate, type ContractVariable, type Letterhead } from "./types";
 import { CONTRACT_VARIABLES, escapeHtml } from "./utils";
 
 const TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g;
@@ -37,11 +37,19 @@ export function expandCustomVariables(html: string, vars: ContractVariable[] | n
   return html.replace(TOKEN, (m, key: string) => map.get(key) ?? m);
 }
 
-/** إصدار نص العقد: يتغير بتغيّر القالب أو قيمة متغير مستخدم فيه، حتى لا يُوقَّع نص قديم */
+// قيم ثابتة الترتيب: قاعدة البيانات قد تعيد مفاتيح jsonb بترتيب مختلف
+const letterheadKey = ({ url, margins: m }: Letterhead) => JSON.stringify([url, m.top, m.right, m.bottom, m.left]);
+
+/** إصدار العقد: يتغير بتغيّر القالب أو الكليشة العامة أو قيمة متغير مستخدم فيه، حتى لا يُوقَّع عقد غير المعروض */
 export function templateVersion(
   t: Pick<ContractTemplate, "mode" | "body_html" | "updated_at">,
   vars: ContractVariable[] | null | undefined,
+  letterhead: Letterhead | null,
 ): string {
   const used = t.mode === "editor" ? usedVariables(t.body_html, vars) : [];
-  return used.length ? `${t.updated_at}#${JSON.stringify(used.map((v) => [v.key, v.value]))}` : t.updated_at;
+  const extra = [
+    ...(used.length ? [JSON.stringify(used.map((v) => [v.key, v.value]))] : []),
+    ...(letterhead ? [letterheadKey(letterhead)] : []),
+  ];
+  return [t.updated_at, `L${LAYOUT}`, ...extra].join("#");
 }

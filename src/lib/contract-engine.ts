@@ -10,7 +10,7 @@
  * المخرجات: PDF (jsPDF) + صورة JPEG عالية الدقة لكل الصفحات.
  */
 import DOMPurify from "dompurify";
-import type { PublicTemplate } from "./types";
+import type { Letterhead, PublicTemplate } from "./types";
 import { escapeHtml, fillVariables, type ContractVars } from "./utils";
 
 const MM_TO_PX = 96 / 25.4; // 3.7795 px لكل مم عند 96dpi
@@ -90,6 +90,8 @@ async function ensureFonts() {
     await Promise.all([
       document.fonts.load(`400 16px "IBM Plex Sans Arabic"`, "عقد"),
       document.fonts.load(`700 16px "IBM Plex Sans Arabic"`, "عقد"),
+      document.fonts.load(`400 16px "Noto Naskh Arabic"`, "عقد 1a"),
+      document.fonts.load(`700 16px "Noto Naskh Arabic"`, "عقد 1a"),
     ]);
     await document.fonts.ready;
   } catch {
@@ -115,11 +117,11 @@ export function sanitizeHtml(html: string): string {
 const ASSOCIATION_TOKEN = /\{\{\s*توقيع_الجمعية\s*\}\}/g;
 const SIGNATURE_TOKEN = /\{\{\s*التوقيع\s*\}\}/g;
 
-function signatureHtml(sig: string | null | undefined, height = 90): string {
+function signatureHtml(sig: string | null | undefined, height = 90, minWidth = 220): string {
   if (sig) {
     return `<img src="${sig}" alt="التوقيع" style="height:${height}px;max-width:100%;object-fit:contain;display:inline-block;vertical-align:middle" />`;
   }
-  return `<span style="display:inline-flex;align-items:center;justify-content:center;height:${height}px;min-width:220px;border:1.5px dashed #9aa5b1;border-radius:8px;color:#9aa5b1;font-size:13px;padding:0 12px">مكان التوقيع</span>`;
+  return `<span style="display:inline-flex;align-items:center;justify-content:center;height:${height}px;min-width:${minWidth}px;border:1.5px dashed #9aa5b1;border-radius:8px;color:#9aa5b1;font-size:13px;padding:0 12px">مكان التوقيع</span>`;
 }
 
 const tableRow = (k: string, valueHtml: string) =>
@@ -140,9 +142,89 @@ function associationHtml(a: AssociationInfo, size: number): string {
       </div>`;
 }
 
+/** سطر لا يحوي إلا متغير توقيع (أو المتغيرين معاً) */
+const onlySignatureTokens = (t: string) => {
+  const rest = t.replace(ASSOCIATION_TOKEN, "").replace(SIGNATURE_TOKEN, "");
+  return rest !== t && !rest.replace(/[\u00a0\s]+/g, "");
+};
+
+/**
+ * موضع خاتمة التوقيعات في النص: متغيرا التوقيع في أسطر مستقلة يُستبدلان بخاتمة واحدة.
+ * null: أحدهما داخل جملة، فيبقى التوقيع في مكانه من الجملة.
+ */
+function placeClosing(body: string, closing: string): string | null {
+  const root = new DOMParser().parseFromString(body, "text/html").body;
+  const blocks = Array.from(root.querySelectorAll<HTMLElement>("p,div,h1,h2,h3,li")).filter(
+    (e) => !e.querySelector("p,div,li") && onlySignatureTokens(e.textContent ?? ""),
+  );
+  const last = blocks.pop();
+  const slot = root.ownerDocument.createElement("div");
+  if (last) last.replaceWith(slot);
+  else root.append(slot);
+  blocks.forEach((b) => b.remove());
+  if (root.innerHTML.search(ASSOCIATION_TOKEN) >= 0 || root.innerHTML.search(SIGNATURE_TOKEN) >= 0) return null;
+  slot.outerHTML = closing;
+  return root.innerHTML;
+}
+
+/** خاتمة العقد: الطرف الثاني يميناً والطرف الأول يساراً */
+function closingHtml(input: RenderInput, size: number, firstParty: boolean): string {
+  const { employee, signatureDataUrl, association: a } = input;
+  const cell = "width:50%;border:0;padding:0 8px;vertical-align:top";
+  const line = "margin:0 0 6px";
+  const title = "font-weight:700;font-size:1.1em;margin:0 0 6px;text-align:center";
+  const pending = `<span style="display:inline-flex;align-items:center;justify-content:center;height:${size}px;min-width:200px;border:1.5px dashed #9aa5b1;border-radius:8px;color:#9aa5b1;font-size:13px;padding:0 12px">توقيع الجمعية (يُضاف عند الاعتماد)</span>`;
+  return `
+    <table data-keep data-closing style="width:100%;border-collapse:collapse;table-layout:fixed;margin-top:26px">
+      <tr>
+        <td style="${cell}">
+          <div style="${title}">الطرف الثاني</div>
+          <div style="${line}">الاسم / ${escapeHtml(employee.name)}</div>
+          <div style="${line}">التوقيع / ${signatureHtml(signatureDataUrl, size, 160)}</div>
+          <div style="${line}">التاريخ / ${escapeHtml(employee.date)}</div>
+        </td>
+        <td style="${cell};text-align:center">
+          ${
+            firstParty
+              ? `<div style="${title}">الطرف الأول</div>
+          ${a ? `<div style="${line}">${escapeHtml(a.title)}</div>` : ""}
+          <div style="${line}">${a ? signatureHtml(a.signatureDataUrl, size) : pending}</div>
+          ${a ? `<div style="${line}">${escapeHtml(a.name)}</div>` : ""}`
+              : ""
+          }
+        </td>
+      </tr>
+    </table>`;
+}
+
 /** هل يظهر توقيع الجمعية داخل نص العقد؟ وإلا يُضاف في صفحة اعتماد بعد آخر صفحة (قوالب PDF والموضع الحر) */
 function associationInline(t: PublicTemplate): boolean {
   return t.mode === "editor" && (t.signature_placement !== "free" || t.body_html.search(ASSOCIATION_TOKEN) >= 0);
+}
+
+function logoHtml(template: PublicTemplate): string {
+  return template.logo_url
+    ? `<div style="text-align:center;margin-bottom:14px"><img src="${escapeHtml(template.logo_url)}" alt="الشعار" style="height:80px;max-width:60%;object-fit:contain;display:inline-block" /></div>`
+    : "";
+}
+
+/** جدول بيانات الموظف وحدها، وتوقيعه في خاتمة العقد */
+function employeeTable(e: EmployeeInfo): string {
+  const rows: Array<[string, string | undefined]> = [
+    ["الاسم", e.name],
+    ["رقم الهوية / الإقامة", e.nationalId],
+    ["رقم الجوال", e.phone],
+    ["البريد الإلكتروني", e.email],
+    ["العنوان الوطني المختصر", e.nationalAddress],
+    ["الوظيفة", e.role],
+  ];
+  return `
+      <div data-keep style="margin-top:22px">
+        <div style="font-weight:700;color:#14453d;margin-bottom:8px;font-size:0.95em">بيانات الطرف الثاني</div>
+        <table style="width:100%;border-collapse:collapse;font-size:0.88em">
+          ${rows.map(([k, v]) => (v ? tableRow(k, escapeHtml(v)) : "")).join("")}
+        </table>
+      </div>`;
 }
 
 /** يبني HTML العقد النهائي (نص القالب + المتغيرات + جدول بيانات الموظف + التوقيع) */
@@ -151,6 +233,16 @@ export function buildContractHtml(input: RenderInput): string {
   let body = sanitizeHtml(fillVariables(template.body_html, vars, true));
   const free = template.signature_placement === "free";
   const size = Math.min(200, Math.max(40, template.signature_size || 90));
+  // خاتمة العمودين (العقود الموقّعة قبلها يُعاد إصدارها بشكلها الأول)
+  if (template.layout >= 2) {
+    // {{التاريخ_الهجري}} ينتهي بـ "هـ"، وقد تُكتب بعده في النص أيضاً
+    body = body.replace(/هـ(?:\s|&nbsp;)*هـ/g, "هـ");
+  }
+  if (template.layout >= 2 && !free) {
+    const closing = closingHtml(input, size, Boolean(input.association) || body.search(ASSOCIATION_TOKEN) >= 0);
+    const placed = placeClosing(body, (template.show_employee_block ? employeeTable(employee) : "") + closing);
+    if (placed !== null) return `${logoHtml(template)}<div class="contract-body">${placed}</div>`;
+  }
   const inlineSignature = !free && SIGNATURE_TOKEN.test(body);
   SIGNATURE_TOKEN.lastIndex = 0;
   if (free) body = body.replace(SIGNATURE_TOKEN, "");
@@ -200,10 +292,7 @@ export function buildContractHtml(input: RenderInput): string {
   }
   // بعد بيانات الموظف، فلا يتحرك شيء مما وقّع عليه
   if (association && !associationInBody && associationInline(template)) block += associationHtml(association, size);
-  const logo = template.logo_url
-    ? `<div style="text-align:center;margin-bottom:14px"><img src="${escapeHtml(template.logo_url)}" alt="الشعار" style="height:80px;max-width:60%;object-fit:contain;display:inline-block" /></div>`
-    : "";
-  return `${logo}<div class="contract-body">${body}</div>${block}`;
+  return `${logoHtml(template)}<div class="contract-body">${body}</div>${block}`;
 }
 
 const CONTRACT_CSS = `
@@ -223,11 +312,22 @@ const CONTRACT_CSS = `
   .ce-root b,.ce-root strong{font-weight:700}
 `;
 
+/** تنسيق موحد: خط واحد، ورقم البند في عمود مستقل بجانب نصه */
+const LAYOUT2_CSS = `
+  .ce-root{font-family:"Noto Naskh Arabic",${FONT_STACK}}
+  .ce-root .contract-body *{font-family:inherit !important}
+  .ce-root h3{margin:1em 0 .35em}
+  .ce-root li{position:relative;padding-right:2em}
+  .ce-root ol,.ce-root ul{padding-right:0}
+  .ce-root li>ol,.ce-root li>ul{margin:.25em 0 0}
+  .ce-root .ce-marker{position:absolute;right:0;top:0;font-weight:600}
+`;
+
 // ---------------------------------------------------------------------------
 // قوالب المحرر
 // ---------------------------------------------------------------------------
 /** html2canvas لا يرسم ترقيم القوائم في الاتجاه RTL بشكل موثوق، لذا نحوّل الترقيم إلى نص صريح */
-function materializeListMarkers(root: HTMLElement) {
+function materializeListMarkers(root: HTMLElement, layout: number) {
   root.querySelectorAll("ol, ul").forEach((list) => {
     const ordered = list.tagName === "OL";
     let n = Number(list.getAttribute("start") ?? 1) || 1;
@@ -236,15 +336,16 @@ function materializeListMarkers(root: HTMLElement) {
       if (li.tagName !== "LI") return;
       const marker = document.createElement("span");
       marker.textContent = ordered ? `${n++}. ` : "• ";
-      marker.style.cssText = "display:inline-block;min-width:1.4em;font-weight:600";
+      if (layout >= 2) marker.className = "ce-marker";
+      else marker.style.cssText = "display:inline-block;min-width:1.4em;font-weight:600";
       li.insertBefore(marker, li.firstChild);
       (li as HTMLElement).style.listStyle = "none";
     });
-    (list as HTMLElement).style.paddingRight = "0.6em";
+    if (layout < 2) (list as HTMLElement).style.paddingRight = "0.6em";
   });
 }
 async function captureHtml(
-  template: Pick<PublicTemplate, "margins" | "font_size">,
+  template: Pick<PublicTemplate, "margins" | "font_size" | "layout">,
   html: string,
   scale: number,
 ): Promise<{ canvas: HTMLCanvasElement; scale: number; keeps: Array<[number, number]> }> {
@@ -255,14 +356,14 @@ async function captureHtml(
   host.setAttribute("aria-hidden", "true");
   host.style.cssText = "position:fixed;top:0;left:0;width:0;height:0;overflow:hidden;z-index:-1;pointer-events:none";
   const style = document.createElement("style");
-  style.textContent = CONTRACT_CSS;
+  style.textContent = CONTRACT_CSS + (template.layout >= 2 ? LAYOUT2_CSS : "");
   const el = document.createElement("div");
   el.className = "ce-root";
   el.dir = "rtl";
   el.style.width = `${contentWidthPx}px`;
   el.style.fontSize = `${template.font_size || 15}px`;
   el.innerHTML = html;
-  materializeListMarkers(el);
+  materializeListMarkers(el, template.layout);
   host.appendChild(style);
   host.appendChild(el);
   document.body.appendChild(host);
@@ -281,6 +382,26 @@ async function captureHtml(
       const r = k.getBoundingClientRect();
       return [Math.floor((r.top - top0) * safeScale), Math.ceil((r.bottom - top0) * safeScale)];
     });
+    // التوقيعان لا ينفردان بصفحة: ينتقل معهما آخر بند وعنوانه (إن كان قصيراً)
+    const closing = el.querySelector("[data-closing]");
+    let first = closing?.previousElementSibling;
+    if (closing && first) {
+      if (/^H[23]$/.test(first.previousElementSibling?.tagName ?? "")) first = first.previousElementSibling!;
+      const a = first.getBoundingClientRect().top;
+      const c = closing.getBoundingClientRect();
+      if (c.top - a < 0.35 * A4_H_MM * MM_TO_PX) keeps.unshift([Math.floor((a - top0) * safeScale), Math.ceil((c.bottom - top0) * safeScale)]);
+    }
+    // العنوان لا يبقى وحده آخر الصفحة: معه سطران مما بعده
+    if (template.layout >= 2) {
+      const lines = 2 * 1.9 * (template.font_size || 15);
+      el.querySelectorAll(".contract-body > h2, .contract-body > h3").forEach((h) => {
+        const next = h.nextElementSibling;
+        if (!next) return;
+        const r = h.getBoundingClientRect();
+        const n = next.getBoundingClientRect();
+        keeps.push([Math.floor((r.top - top0) * safeScale), Math.ceil((Math.min(n.bottom, n.top + lines) - top0) * safeScale)]);
+      });
+    }
     const { default: html2canvas } = await import("html2canvas-pro");
     const canvas = await html2canvas(el, {
       scale: safeScale,
@@ -373,7 +494,13 @@ async function renderEditor(input: RenderInput, scale: number): Promise<Rendered
     ctx.drawImage(content, 0, y0, content.width, y1 - y0, left, top, content.width, y1 - y0);
     if (free && i === slices.length - 1)
       drawSignatureBox(ctx, pageW, pageH, pxPerMm, template, input.employee, sig, !template.show_employee_block);
-    if (slices.length > 1) drawFooter(ctx, `صفحة ${i + 1} من ${slices.length}`, pageW, pageH - Math.max(6, m.bottom / 2) * pxPerMm, pxPerMm);
+    // مع الكليشة يُكتب رقم الصفحة فوق تذييلها مباشرة، لا فوق بياناته
+    const fromBottom = template.letterhead
+      ? template.letterhead.margins.bottom - 5
+      : template.layout >= 2 && bg
+        ? m.bottom - 5
+        : m.bottom / 2;
+    if (slices.length > 1) drawFooter(ctx, `صفحة ${i + 1} من ${slices.length}`, pageW, pageH - Math.max(6, fromBottom) * pxPerMm, pxPerMm);
     return { canvas: page, widthMm: A4_W_MM, heightMm: A4_H_MM };
   });
   content.width = content.height = 0;
@@ -494,6 +621,7 @@ export async function renderContractPages(input: RenderInput): Promise<RenderedP
           signedDate: input.employee.date,
         },
         input.template.logo_url,
+        input.template.letterhead,
         scale,
       ),
     );
@@ -514,20 +642,23 @@ async function renderApprovalPage(
   a: AssociationInfo,
   c: ApprovalPageInfo,
   logoUrl: string | null | undefined,
+  letterhead: Letterhead | null | undefined,
   scale: number,
 ): Promise<RenderedPage> {
-  const margins = { top: 25, right: 20, bottom: 25, left: 20 };
+  const margins = letterhead?.margins ?? { top: 25, right: 20, bottom: 25, left: 20 };
+  const bg = letterhead ? await loadImage(letterhead.url) : null;
   const html = `
-    ${logoUrl ? `<div style="text-align:center;margin-bottom:18px"><img src="${escapeHtml(logoUrl)}" alt="الشعار" style="height:80px;max-width:60%;object-fit:contain;display:inline-block" /></div>` : ""}
+    ${logoUrl && !letterhead ? `<div style="text-align:center;margin-bottom:18px"><img src="${escapeHtml(logoUrl)}" alt="الشعار" style="height:80px;max-width:60%;object-fit:contain;display:inline-block" /></div>` : ""}
     <h2 style="text-align:center">اعتماد العقد وتوقيع الطرف الأول</h2>
     <p>اعتمدت ${escapeHtml(a.orgName)} العقد المبرم مع <b>${escapeHtml(c.name)}</b>، رقم الهوية/الإقامة ${escapeHtml(c.nationalId)}، بوظيفة ${escapeHtml(c.role)} لسنة ${escapeHtml(String(c.year))}، والموقّع من الطرف الثاني بتاريخ ${escapeHtml(c.signedDate)}. وتُعد هذه الصفحة جزءاً من العقد.</p>
     ${associationHtml(a, 90)}`;
-  const { canvas, scale: s } = await captureHtml({ margins, font_size: 15 }, html, scale);
+  const { canvas, scale: s } = await captureHtml({ margins, font_size: 15, layout: 1 }, html, scale);
   const pxPerMm = MM_TO_PX * s;
   const page = newCanvas(A4_W_MM * pxPerMm, A4_H_MM * pxPerMm);
   const ctx = page.getContext("2d")!;
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, page.width, page.height);
+  if (bg) ctx.drawImage(bg, 0, 0, page.width, page.height);
   ctx.drawImage(canvas, Math.round(margins.left * pxPerMm), Math.round(margins.top * pxPerMm));
   canvas.width = canvas.height = 0;
   return { canvas: page, widthMm: A4_W_MM, heightMm: A4_H_MM };
@@ -542,8 +673,9 @@ export async function appendApprovalPage(
   a: AssociationInfo,
   info: ApprovalPageInfo,
   logoUrl: string | null,
+  letterhead: Letterhead | null,
 ): Promise<{ pdf: Blob; image: Blob }> {
-  const page = await renderApprovalPage(a, info, logoUrl, 2.4);
+  const page = await renderApprovalPage(a, info, logoUrl, letterhead, 2.4);
   const jpg = await new Promise<Blob | null>((r) => page.canvas.toBlob(r, "image/jpeg", 0.92));
   if (!jpg) throw new Error("تعذر إنشاء صفحة الاعتماد");
   const { PDFDocument } = await import("pdf-lib");

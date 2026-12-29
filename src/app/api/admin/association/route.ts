@@ -5,7 +5,7 @@ import { contractLinks, notifyEmployee } from "@/lib/notify";
 import { baseUrl, errorJson, isUuid, json, loadSettings, logoUrl, sha256 } from "@/lib/server-data";
 import { deleteObjects, objectExists, putObject } from "@/lib/storage/server";
 import { employeeInScope, getServiceSupabase, requireAdmin } from "@/lib/supabase/server";
-import { BUCKET_SIGNED, type AssociationSignatory } from "@/lib/types";
+import { BUCKET_SIGNED, type AssociationSignatory, type Letterhead } from "@/lib/types";
 import { fillVariables, normalizeName } from "@/lib/utils";
 import { messageVars } from "@/lib/whatsapp";
 
@@ -137,6 +137,7 @@ export async function POST(req: Request) {
         signature_data_url: source?.signature_data_url ?? null,
         original,
         logo_url: logoUrl(settings),
+        letterhead: (c.template_snapshot as { letterhead?: Letterhead | null } | null)?.letterhead ?? null,
         contract: {
           full_name: c.full_name,
           national_id: c.national_id,

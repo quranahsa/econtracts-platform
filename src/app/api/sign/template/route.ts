@@ -1,4 +1,4 @@
-import { errorJson, isUuid, json, loadRoleWithTemplate, loadSettings, toPublicTemplate } from "@/lib/server-data";
+import { errorJson, isUuid, json, loadRoleWithTemplate, loadSettings, templateLetterhead, toPublicTemplate } from "@/lib/server-data";
 import type { ContractTemplate } from "@/lib/types";
 
 /** قالب العقد الخاص بالوظيفة المختارة */
@@ -16,7 +16,8 @@ export async function POST(req: Request) {
       return errorJson("ملف العقد لهذه الوظيفة غير مكتمل، يرجى التواصل مع الموارد البشرية", 404);
     if (tpl.mode === "editor" && !tpl.body_html?.trim())
       return errorJson("نص العقد لهذه الوظيفة فارغ، يرجى التواصل مع الموارد البشرية", 404);
-    return json({ role: { id: role.id, name: role.name }, template: toPublicTemplate(tpl, await loadSettings()) });
+    const settings = await loadSettings();
+    return json({ role: { id: role.id, name: role.name }, template: toPublicTemplate(tpl, settings, templateLetterhead(tpl, settings)) });
   } catch (e) {
     return errorJson(e instanceof Error ? e.message : "خطأ في الخادم", 500);
   }

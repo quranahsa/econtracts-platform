@@ -1,5 +1,5 @@
 "use client";
-import { logoUrl } from "@/lib/template-public";
+import { logoUrl, marginsWithin, templateLetterhead } from "@/lib/template-public";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -20,9 +20,11 @@ import RichEditor from "./RichEditor";
 import ContractPreview from "@/components/ContractPreview";
 import { toast } from "./toast";
 import { confirmDialog } from "./confirm";
+import { hasReviewNotes, looksUntidy, openPlaceholders, removeReviewNotes, statesEmployee, tidyContractHtml } from "@/lib/tidy-html";
 import { compressImage, docxToHtml, fileExt, pdfToImages } from "@/lib/file-tools";
 import {
   BUCKET_TEMPLATES,
+  LAYOUT,
   type ContractTemplate,
   type JobRole,
   type Margins,
@@ -114,6 +116,20 @@ export default function TemplateEditor() {
     setRole({ ...role, gender });
     toast("تم حفظ نوع العقد");
   };
+
+  // ----------------------------------------------------------------- ترتيب النص الملصوق
+  /** نص مرتب يدخل المحرر: إن ذكر بيانات الموظف وتوقيعه فلا حاجة لتكرارها في جدول */
+  const applyTidied = (html: string) => {
+    if (!tpl) return;
+    const dropTable = tpl.show_employee_block && statesEmployee(html);
+    setTpl({ ...tpl, body_html: html, ...(dropTable ? { show_employee_block: false } : {}) });
+    setDirty(true);
+    if (dropTable) toast("بيانات الموظف مكتوبة في نص العقد، فأُوقف جدول البيانات المكرر أسفله", "info");
+  };
+  const checks = useMemo(() => {
+    const html = tpl?.mode === "editor" ? tpl.body_html : "";
+    return { untidy: looksUntidy(html), notes: hasReviewNotes(html), open: openPlaceholders(html) };
+  }, [tpl?.mode, tpl?.body_html]);
 
   // ----------------------------------------------------------------- رفع الملفات
   const onBackground = async (file: File) => {
@@ -302,6 +318,12 @@ export default function TemplateEditor() {
     [pdfLocal, tpl, v],
   );
 
+  // الكليشة العامة تظهر ما لم تكن للعقد كليشة خاصة
+  const letterhead = useMemo(
+    () => (tpl ? templateLetterhead({ mode: tpl.mode, background_path: bgUrl }, settings) : null),
+    [tpl, bgUrl, settings],
+  );
+
   // معاينة مؤجلة لتخفيف الحمل أثناء الكتابة
   const [previewTpl, setPreviewTpl] = useState<PublicTemplate | null>(null);
   const [previewPages, setPreviewPages] = useState<string[]>([]);
@@ -315,20 +337,22 @@ export default function TemplateEditor() {
         mode: tpl.mode,
         title: tpl.title,
         body_html: expandCustomVariables(tpl.body_html, settings.contract_variables),
-        margins: tpl.margins,
+        margins: marginsWithin(tpl.margins, letterhead),
         font_size: tpl.font_size,
         signature_box: tpl.signature_box,
         show_employee_block: tpl.show_employee_block,
         signature_placement: tpl.signature_placement ?? "table",
         signature_size: tpl.signature_size ?? 90,
-        background_url: bgUrl,
+        background_url: bgUrl ?? letterhead?.url ?? null,
+        letterhead,
+        layout: LAYOUT,
         page_urls: pageUrls,
         version: tpl.updated_at,
         logo_url:
-          settings.logo_on_contract !== false && tpl.mode === "editor" && !bgUrl ? logoUrl(settings) : null,
+          settings.logo_on_contract !== false && tpl.mode === "editor" && !bgUrl && !letterhead ? logoUrl(settings) : null,
       });
     }, 900);
-  }, [tpl, bgUrl, pageUrls, settings.logo_path, settings.logo_on_contract, settings.contract_variables]);
+  }, [tpl, bgUrl, letterhead, pageUrls, settings.logo_path, settings.logo_on_contract, settings.contract_variables]);
 
   const vars = useMemo(
     () =>
@@ -454,9 +478,44 @@ export default function TemplateEditor() {
                   <label className="label mb-0">نص العقد</label>
                   <FileButton accept=".docx" icon={Upload} label="استيراد من Word (.docx)" onFile={onDocx} />
                 </div>
-                <RichEditor value={tpl.body_html} onChange={(h) => update("body_html", h)} fontSize={tpl.font_size} />
+                <RichEditor
+                  value={tpl.body_html}
+                  onChange={(h) => update("body_html", h)}
+                  onTidied={applyTidied}
+                  fontSize={tpl.font_size}
+                />
+                {(checks.untidy || checks.notes || checks.open.length > 0) && (
+                  <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                    {checks.untidy && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span>في النص تنسيق ملصوق يجعل العقد غير مرتب.</span>
+                        <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={() => applyTidied(tidyContractHtml(tpl.body_html))}>
+                          ترتيب النص
+                        </button>
+                      </div>
+                    )}
+                    {checks.notes && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span>آخر النص «ملاحظات للمراجعة»، وستظهر للموظف داخل العقد.</span>
+                        <button type="button" className="btn-outline px-3 py-1.5 text-xs" onClick={() => applyTidied(removeReviewNotes(tpl.body_html))}>
+                          حذف الملاحظات
+                        </button>
+                      </div>
+                    )}
+                    {checks.open.length > 0 && (
+                      <div>
+                        فراغات لم تُكتب قيمتها بعد:
+                        <ul className="mt-1 list-disc pr-5 text-xs">
+                          {checks.open.map((p, i) => (
+                            <li key={i}>{p}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <p className="text-xs text-gray-500">
-                  المتغيرات بين {"{{ }}"} تُستبدل تلقائياً ببيانات الموظف. لإضافة متغير بقيمة تحددها أنت اضغط «متغيراتي». استخدم {"{{التوقيع}}"} لتحديد موضع التوقيع داخل النص، وإلا يُضاف أسفل العقد.
+                  المتغيرات بين {"{{ }}"} تُستبدل تلقائياً ببيانات الموظف. لإضافة متغير بقيمة تحددها أنت اضغط «متغيراتي». ضع {"{{توقيع_الجمعية}}"} و{"{{التوقيع}}"} في سطرين آخر النص لتظهر خاتمة الطرفين في عمودين.
                 </p>
               </>
             ) : (
@@ -501,7 +560,7 @@ export default function TemplateEditor() {
               <div className="grid gap-2 sm:grid-cols-2">
                 {(
                   [
-                    ["table", "ضمن بيانات الموظف", "أسفل العقد في جدول البيانات، أو مكان {{التوقيع}} إن وُضع في النص"],
+                    ["table", "خاتمة العقد", "الطرف الثاني يميناً والطرف الأول يساراً، أسفل العقد أو مكان متغيرات التوقيع في النص"],
                     ["free", "موضع حر على الصفحة", "اسحب مربع التوقيع إلى أي مكان في الصفحة الأخيرة"],
                   ] as const
                 ).map(([k, t, d]) => (
@@ -548,8 +607,12 @@ export default function TemplateEditor() {
             <div className="card space-y-4 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="font-bold text-gray-900">الكليشة الرسمية (صورة الخلفية)</h3>
-                  <p className="text-xs text-gray-500">صورة بحجم A4 (أو PDF من صفحة واحدة) تُطبع فوقها نصوص العقد والتوقيع في كل صفحة.</p>
+                  <h3 className="font-bold text-gray-900">كليشة خاصة بهذا العقد</h3>
+                  <p className="text-xs text-gray-500">
+                    {letterhead
+                      ? "كليشة الجمعية العامة مطبّقة على هذا العقد. ارفع صورة هنا فقط إن أردت كليشة مختلفة له."
+                      : "صورة بحجم A4 (أو PDF من صفحة واحدة) تُطبع فوقها نصوص العقد والتوقيع في كل صفحة."}
+                  </p>
                 </div>
                 <div className="flex gap-2">
                   <FileButton accept="image/*,.pdf,application/pdf" icon={ImagePlus} label={bgUrl ? "تغيير" : "رفع الكليشة"} onFile={onBackground} />
@@ -570,6 +633,11 @@ export default function TemplateEditor() {
               </div>
               <div>
                 <p className="label">هوامش منطقة النص (مم) — لضبط النص داخل الكليشة</p>
+                {letterhead && (
+                  <p className="mb-2 text-xs text-gray-500">
+                    لا تقل الهوامش عن مساحة الكليشة العامة: أعلى {letterhead.margins.top}، أسفل {letterhead.margins.bottom}، يمين {letterhead.margins.right}، يسار {letterhead.margins.left}.
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {(
                     [

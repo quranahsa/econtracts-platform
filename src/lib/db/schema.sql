@@ -175,6 +175,9 @@ alter table public.app_settings add column if not exists contact_men text;      
 alter table public.app_settings add column if not exists contact_women text;                   -- رقم تواصل النساء
 alter table public.app_settings add column if not exists approval_required_all boolean not null default true;  -- كل العقود تنتظر اعتماد الجمعية وتوقيعها قبل إرسالها
 alter table public.app_settings add column if not exists contract_variables jsonb not null default '[]'::jsonb; -- متغيرات العقد الخاصة: [{key, value}]
+alter table public.app_settings add column if not exists letterhead_enabled boolean not null default true; -- الكليشة العامة خلف كل عقود المحرر
+alter table public.app_settings add column if not exists letterhead_path text;                 -- كليشة مرفوعة (bucket templates)، وإلا المضمّنة public/letterhead-1.jpg
+alter table public.app_settings add column if not exists letterhead_margins jsonb;             -- مساحة رأس الكليشة وتذييلها (مم)، null: مساحة المضمّنة
 insert into public.app_settings (id) values (1) on conflict (id) do nothing;
 
 -- موقّع الجمعية الافتراضي (الطرف الأول): يُعبّأ تلقائياً عند الاعتماد ويمكن تغييره لكل عقد.
