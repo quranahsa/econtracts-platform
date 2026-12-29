@@ -20,7 +20,16 @@ import RichEditor from "./RichEditor";
 import ContractPreview from "@/components/ContractPreview";
 import { toast } from "./toast";
 import { confirmDialog } from "./confirm";
-import { hasReviewNotes, looksUntidy, openPlaceholders, removeReviewNotes, statesEmployee, tidyContractHtml } from "@/lib/tidy-html";
+import {
+  hasReviewNotes,
+  looksUntidy,
+  manualSignatureLines,
+  openPlaceholders,
+  removeReviewNotes,
+  replaceManualSignatures,
+  statesEmployee,
+  tidyContractHtml,
+} from "@/lib/tidy-html";
 import { compressImage, docxToHtml, fileExt, pdfToImages } from "@/lib/file-tools";
 import {
   BUCKET_TEMPLATES,
@@ -29,9 +38,11 @@ import {
   type JobRole,
   type Margins,
   type PublicTemplate,
+  type Representative,
   type SignatureBox,
 } from "@/lib/types";
-import { expandCustomVariables } from "@/lib/custom-variables";
+import { loadSignatory } from "@/lib/admin-actions";
+import { expandCustomVariables, unknownVariables, withRepresentative } from "@/lib/custom-variables";
 import { buildContractVars, cn, CONTRACT_TYPES, contractTypeLabel, type Gender } from "@/lib/utils";
 
 interface LocalPdf {
@@ -64,6 +75,15 @@ export default function TemplateEditor() {
   const [pdfLocal, setPdfLocal] = useState<LocalPdf | null>(null);
   const [docxSource, setDocxSource] = useState<File | null>(null);
   const [processing, setProcessing] = useState<string | null>(null);
+
+  // ممثل الجمعية (undefined: لم يُحمَّل بعد)
+  const [savedRep, setSavedRep] = useState<Representative | null | undefined>(undefined);
+  useEffect(() => {
+    loadSignatory()
+      .then((s) => setSavedRep({ name: s.name, title: s.title }))
+      .catch((e) => toast("تعذر تحميل بيانات ممثل الجمعية: " + (e as Error).message, "error"));
+  }, []);
+  const contractVars = useMemo(() => withRepresentative(settings.contract_variables, savedRep ?? null), [settings.contract_variables, savedRep]);
 
   const load = useCallback(async () => {
     if (!roleId) return;
@@ -126,10 +146,18 @@ export default function TemplateEditor() {
     setDirty(true);
     if (dropTable) toast("بيانات الموظف مكتوبة في نص العقد، فأُوقف جدول البيانات المكرر أسفله", "info");
   };
+  const html = tpl?.mode === "editor" ? tpl.body_html : "";
   const checks = useMemo(() => {
-    const html = tpl?.mode === "editor" ? tpl.body_html : "";
-    return { untidy: looksUntidy(html), notes: hasReviewNotes(html), open: openPlaceholders(html) };
-  }, [tpl?.mode, tpl?.body_html]);
+    return {
+      untidy: looksUntidy(html),
+      notes: hasReviewNotes(html),
+      open: openPlaceholders(html),
+      manual: manualSignatureLines(html),
+      unknown: savedRep === undefined ? [] : unknownVariables(html, contractVars.contract_variables),
+      noRep: Boolean(html) && savedRep !== undefined && !(contractVars.representative?.name && contractVars.representative.title),
+    };
+  }, [html, savedRep, contractVars]);
+  const hasChecks = checks.untidy || checks.notes || checks.noRep || checks.open.length + checks.manual.length + checks.unknown.length > 0;
 
   // ----------------------------------------------------------------- رفع الملفات
   const onBackground = async (file: File) => {
@@ -336,7 +364,7 @@ export default function TemplateEditor() {
         id: tpl.id,
         mode: tpl.mode,
         title: tpl.title,
-        body_html: expandCustomVariables(tpl.body_html, settings.contract_variables),
+        body_html: expandCustomVariables(tpl.body_html, contractVars.contract_variables),
         margins: marginsWithin(tpl.margins, letterhead),
         font_size: tpl.font_size,
         signature_box: tpl.signature_box,
@@ -346,13 +374,14 @@ export default function TemplateEditor() {
         background_url: bgUrl ?? letterhead?.url ?? null,
         letterhead,
         layout: LAYOUT,
+        representative: contractVars.representative,
         page_urls: pageUrls,
         version: tpl.updated_at,
         logo_url:
           settings.logo_on_contract !== false && tpl.mode === "editor" && !bgUrl && !letterhead ? logoUrl(settings) : null,
       });
     }, 900);
-  }, [tpl, bgUrl, letterhead, pageUrls, settings.logo_path, settings.logo_on_contract, settings.contract_variables]);
+  }, [tpl, bgUrl, letterhead, pageUrls, settings.logo_path, settings.logo_on_contract, contractVars]);
 
   const vars = useMemo(
     () =>
@@ -484,7 +513,7 @@ export default function TemplateEditor() {
                   onTidied={applyTidied}
                   fontSize={tpl.font_size}
                 />
-                {(checks.untidy || checks.notes || checks.open.length > 0) && (
+                {hasChecks && (
                   <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
                     {checks.untidy && (
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -502,6 +531,35 @@ export default function TemplateEditor() {
                         </button>
                       </div>
                     )}
+                    {checks.manual.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          آخر النص أسطر توقيع مكتوبة يدوياً، وتتكرر مع خاتمة الطرفين:
+                          <ul className="mt-1 list-disc pr-5 text-xs">
+                            {checks.manual.map((p, i) => (
+                              <li key={i} className="break-words">{p}</li>
+                            ))}
+                          </ul>
+                        </div>
+                        <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={() => applyTidied(replaceManualSignatures(tpl.body_html))}>
+                          استبدالها بالخاتمة
+                        </button>
+                      </div>
+                    )}
+                    {checks.noRep && (
+                      <div>
+                        لم يُسجَّل اسم ممثل الجمعية ووظيفته، فلن يظهرا في خاتمة العقد. أضفهما من{" "}
+                        <Link href="/admin/settings" className="font-semibold underline">
+                          الإعدادات، توقيع الجمعية
+                        </Link>
+                        .
+                      </div>
+                    )}
+                    {checks.unknown.length > 0 && (
+                      <div>
+                        متغيرات غير معروفة ستظهر في العقد كما كُتبت: {checks.unknown.map((k) => `{{${k}}}`).join("، ")}. أضف قيمتها من «متغيراتي».
+                      </div>
+                    )}
                     {checks.open.length > 0 && (
                       <div>
                         فراغات لم تُكتب قيمتها بعد:
@@ -515,7 +573,7 @@ export default function TemplateEditor() {
                   </div>
                 )}
                 <p className="text-xs text-gray-500">
-                  المتغيرات بين {"{{ }}"} تُستبدل تلقائياً ببيانات الموظف. لإضافة متغير بقيمة تحددها أنت اضغط «متغيراتي». ضع {"{{توقيع_الجمعية}}"} و{"{{التوقيع}}"} في سطرين آخر النص لتظهر خاتمة الطرفين في عمودين.
+                  المتغيرات بين {"{{ }}"} تُستبدل تلقائياً ببيانات الموظف. لإضافة متغير بقيمة تحددها أنت اضغط «متغيراتي». خاتمة الطرفين (الاسم ومكان التوقيع لكل طرف) تُضاف آخر العقد تلقائياً. لتغيير مكانها ضع {"{{توقيع_الجمعية}}"} و{"{{التوقيع}}"} في سطرين.
                 </p>
               </>
             ) : (

@@ -2,7 +2,7 @@ import "server-only";
 import type { DbClient as SupabaseClient } from "@/lib/db/client-types";
 import { newSecret, sha256 } from "./server-data";
 import { toPublicTemplate } from "./template-public";
-import { BUCKET_SIGNED, type AssociationSignatory, type AppSettings, type ContractTemplate, type ContractVariable, type Letterhead, type PublicTemplate } from "./types";
+import { BUCKET_SIGNED, type AssociationSignatory, type AppSettings, type ContractTemplate, type ContractVariable, type Letterhead, type PublicTemplate, type Representative } from "./types";
 import {
   contractFileName,
   fillVariables,
@@ -145,14 +145,14 @@ export async function loadRegenSource(
 ): Promise<{ template: PublicTemplate; signature_data_url: string } | null> {
   if (!c.template_id || !c.signature_path || !c.pdf_path || !c.image_path) return null;
   const { data: t } = await sb.from("contract_templates").select("*").eq("id", c.template_id).maybeSingle();
-  const snapshot = c.template_snapshot as { updated_at?: string; variables?: ContractVariable[]; letterhead?: Letterhead | null; layout?: number } | null;
+  const snapshot = c.template_snapshot as { updated_at?: string; variables?: ContractVariable[]; letterhead?: Letterhead | null; layout?: number; representative?: Representative | null } | null;
   const snapVersion = snapshot?.updated_at;
   // نفس اللحظة قد تُقرأ بصيغتين (‎.614155+00:00 مع الوظيفة، و ‎.614Z مباشرة)، فتُقارن كوقت لا كنص
   if (!t || !snapVersion || Date.parse((t as ContractTemplate).updated_at) !== Date.parse(snapVersion)) return null;
   const signature_data_url = await readDataUrl(sb, c.signature_path);
   if (!signature_data_url) return null;
   // المتغيرات الخاصة والكليشة كما كانت وقت التوقيع (عقد وُقّع قبل الكليشة العامة يبقى بدونها)
-  return { template: toPublicTemplate(t as ContractTemplate, { ...settings, contract_variables: snapshot?.variables ?? [] }, snapshot?.letterhead ?? null, snapshot?.layout ?? 1), signature_data_url };
+  return { template: toPublicTemplate(t as ContractTemplate, { ...settings, contract_variables: snapshot?.variables ?? [], representative: snapshot?.representative ?? null }, snapshot?.letterhead ?? null, snapshot?.layout ?? 1), signature_data_url };
 }
 
 /** سرّ مؤقت يُسمح به بإنهاء رفع الملف المحدّث وإرسال الإشعار */

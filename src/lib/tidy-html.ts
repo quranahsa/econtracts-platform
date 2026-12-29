@@ -317,6 +317,41 @@ export function openPlaceholders(html: string): string[] {
   return [...textOf(parse(html).body).matchAll(/\[\s*يحتاج[^\]]*\]/g)].map((m) => m[0]);
 }
 
+const BLANK_RUN = /[_ـ]{3,}|[.…]{4,}|…{2,}/;
+const PARTY_ONLY = /^(التوقيعات?|(ال)?طرف\s+(ال)?(أول|اول|ثاني|ثانٍ))\s*:?$/;
+
+/** أسطر التوقيع المكتوبة يدوياً آخر النص، مثل «الطرف الأول: … — التوقيع: ____» */
+function manualSignatureBlocks(body: HTMLElement): Element[] {
+  const found: Element[] = [];
+  let signed = false;
+  for (const el of Array.from(body.children).reverse()) {
+    const t = textOf(el);
+    const rest = t.replace(new RegExp(BLANK_RUN.source, "g"), "").replace(/\s+/g, " ").trim();
+    const blank = BLANK_RUN.test(t);
+    const line = blank && (!rest || (rest.length <= 140 && /(التوقيع|الختم|الاسم|التاريخ|الصفة|الطرف)/.test(rest)));
+    if (t && !SIGNATURE_LINE.test(t) && !line && !PARTY_ONLY.test(t)) break;
+    if (blank && /التوقيع/.test(rest)) signed = true;
+    found.unshift(el);
+  }
+  return signed ? found : [];
+}
+
+export function manualSignatureLines(html: string): string[] {
+  if (!BLANK_RUN.test(html)) return [];
+  return manualSignatureBlocks(parse(html).body)
+    .map(textOf)
+    .filter((t) => t && !SIGNATURE_LINE.test(t));
+}
+
+/** يضع خاتمة الطرفين مكان أسطر التوقيع اليدوية */
+export function replaceManualSignatures(html: string): string {
+  const body = parse(html).body;
+  const blocks = manualSignatureBlocks(body);
+  if (!blocks.length) return html;
+  blocks.forEach((b) => b.remove());
+  return `${body.innerHTML}<p>{{توقيع_الجمعية}}</p><p>{{التوقيع}}</p>`;
+}
+
 /** بيانات الموظف وتوقيعه مكتوبة في النص، فجدول البيانات أسفل العقد تكرار لها */
 export function statesEmployee(html: string): boolean {
   return ["الاسم", "الهوية", "التوقيع"].every((k) => new RegExp(`\\{\\{\\s*${k}\\s*\\}\\}`).test(html));

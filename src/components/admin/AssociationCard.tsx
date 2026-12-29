@@ -25,11 +25,10 @@ export default function AssociationCard({ children }: { children?: React.ReactNo
   }, []);
 
   const save = async () => {
-    if (!signature) return;
     setSaving(true);
     try {
       await saveSignatory({ name, title, signature_data_url: signature });
-      toast("تم حفظ بيانات موقّع الجمعية");
+      toast(signature ? "تم حفظ بيانات موقّع الجمعية" : "تم حفظ الاسم والوظيفة، والتوقيع يُضاف عند الاعتماد");
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
@@ -43,7 +42,7 @@ export default function AssociationCard({ children }: { children?: React.ReactNo
         <h2 className="flex items-center gap-2 font-bold text-gray-900">
           <PenLine className="size-5 text-brand-600" /> توقيع الجمعية (الطرف الأول)
         </h2>
-        <p className="mt-1 text-xs text-gray-500">تُعبّأ هذه البيانات تلقائياً عند اعتماد العقد، ويمكن تغييرها لكل عقد من نافذة الاعتماد.</p>
+        <p className="mt-1 text-xs text-gray-500">يظهر الاسم والوظيفة في خاتمة العقود، وتُعبّأ هذه البيانات تلقائياً عند اعتماد العقد، ويمكن تغييرها لكل عقد من نافذة الاعتماد.</p>
       </div>
       {children}
       {loading ? (
@@ -61,7 +60,7 @@ export default function AssociationCard({ children }: { children?: React.ReactNo
             </div>
           </div>
           <SignatureInput value={signature} onChange={setSignature} savedText="التوقيع جاهز" />
-          <button className="btn-primary" onClick={save} disabled={saving || !name.trim() || !title.trim() || !signature}>
+          <button className="btn-primary" onClick={save} disabled={saving || !name.trim() || !title.trim()}>
             {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} حفظ بيانات الموقّع
           </button>
         </>

@@ -236,7 +236,7 @@ export function loadSignatory() {
   return callAssociation<{ name: string; title: string; signature_data_url: string | null }>();
 }
 
-export function saveSignatory(association: AssociationSignatory) {
+export function saveSignatory(association: Omit<AssociationSignatory, "signature_data_url"> & { signature_data_url: string | null }) {
   return callAssociation<{ ok: boolean }>({ action: "save", association });
 }
 

@@ -1,5 +1,5 @@
 /** المتغيرات الخاصة التي تضيفها الإدارة لنصوص العقود — مشترك بين الخادم والمتصفح */
-import { LAYOUT, type ContractTemplate, type ContractVariable, type Letterhead } from "./types";
+import { LAYOUT, type ContractTemplate, type ContractVariable, type Letterhead, type Representative } from "./types";
 import { CONTRACT_VARIABLES, escapeHtml } from "./utils";
 
 const TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g;
@@ -17,6 +17,34 @@ export function validateVariableKey(key: string, existing: ContractVariable[]): 
   if (RESERVED.has(key)) return "هذا الاسم مستخدم لمتغير جاهز في المنصة";
   if (existing.some((v) => v.key === key)) return "يوجد متغير بهذا الاسم";
   return null;
+}
+
+/** متغيران يُملآن من بطاقة «توقيع الجمعية» في الإعدادات، ما لم تُضف الإدارة متغيراً بالاسم نفسه */
+export const REPRESENTATIVE_VARIABLES = [
+  { key: "اسم_الممثل", label: "اسم ممثل الجمعية (من الإعدادات)" },
+  { key: "وظيفة_الممثل", label: "وظيفة ممثل الجمعية (من الإعدادات)" },
+] as const;
+
+/** متغيرات العقد وممثل الجمعية معاً: كلٌّ منهما يكمل ما ينقص الآخر */
+export function withRepresentative(
+  vars: ContractVariable[] | null | undefined,
+  saved: Representative | null,
+): { contract_variables: ContractVariable[]; representative: Representative | null } {
+  const own = vars ?? [];
+  const find = (...keys: string[]) => own.find((v) => keys.includes(v.key) && v.value.trim())?.value.trim() ?? "";
+  const name = saved?.name.trim() || find("اسم_الممثل");
+  const title = saved?.title.trim() || find("وظيفة_الممثل", "صفة_الممثل", "منصب_الممثل");
+  const extra = [
+    { key: REPRESENTATIVE_VARIABLES[0].key, value: name },
+    { key: REPRESENTATIVE_VARIABLES[1].key, value: title },
+  ].filter((v) => v.value && !own.some((o) => o.key === v.key));
+  return { contract_variables: [...own, ...extra], representative: name || title ? { name, title } : null };
+}
+
+/** متغيرات في النص لا يعرفها النظام، فتظهر في العقد كما كُتبت */
+export function unknownVariables(html: string, vars: ContractVariable[]): string[] {
+  const known = new Set([...RESERVED, ...vars.map((v) => v.key)]);
+  return [...new Set([...(html ?? "").matchAll(TOKEN)].map((m) => m[1]))].filter((k) => !known.has(k));
 }
 
 /** المتغيرات الخاصة المستخدمة فعلاً داخل النص */
@@ -45,11 +73,13 @@ export function templateVersion(
   t: Pick<ContractTemplate, "mode" | "body_html" | "updated_at">,
   vars: ContractVariable[] | null | undefined,
   letterhead: Letterhead | null,
+  representative: Representative | null,
 ): string {
   const used = t.mode === "editor" ? usedVariables(t.body_html, vars) : [];
   const extra = [
     ...(used.length ? [JSON.stringify(used.map((v) => [v.key, v.value]))] : []),
     ...(letterhead ? [letterheadKey(letterhead)] : []),
+    ...(t.mode === "editor" && representative ? [JSON.stringify([representative.name, representative.title])] : []),
   ];
   return [t.updated_at, `L${LAYOUT}`, ...extra].join("#");
 }

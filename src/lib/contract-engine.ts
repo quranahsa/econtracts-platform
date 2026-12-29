@@ -170,6 +170,8 @@ function placeClosing(body: string, closing: string): string | null {
 /** خاتمة العقد: الطرف الثاني يميناً والطرف الأول يساراً */
 function closingHtml(input: RenderInput, size: number, firstParty: boolean): string {
   const { employee, signatureDataUrl, association: a } = input;
+  // قبل الاعتماد: ممثل الجمعية من الإعدادات، وبعده من وقّع فعلاً
+  const rep = a ?? (input.template.layout >= 3 ? input.template.representative : null);
   const cell = "width:50%;border:0;padding:0 8px;vertical-align:top";
   const line = "margin:0 0 6px";
   const title = "font-weight:700;font-size:1.1em;margin:0 0 6px;text-align:center";
@@ -187,9 +189,9 @@ function closingHtml(input: RenderInput, size: number, firstParty: boolean): str
           ${
             firstParty
               ? `<div style="${title}">الطرف الأول</div>
-          ${a ? `<div style="${line}">${escapeHtml(a.title)}</div>` : ""}
+          ${rep?.title ? `<div style="${line}">${escapeHtml(rep.title)}</div>` : ""}
           <div style="${line}">${a ? signatureHtml(a.signatureDataUrl, size) : pending}</div>
-          ${a ? `<div style="${line}">${escapeHtml(a.name)}</div>` : ""}`
+          ${rep?.name ? `<div style="${line}">${escapeHtml(rep.name)}</div>` : ""}`
               : ""
           }
         </td>
@@ -239,7 +241,7 @@ export function buildContractHtml(input: RenderInput): string {
     body = body.replace(/هـ(?:\s|&nbsp;)*هـ/g, "هـ");
   }
   if (template.layout >= 2 && !free) {
-    const closing = closingHtml(input, size, Boolean(input.association) || body.search(ASSOCIATION_TOKEN) >= 0);
+    const closing = closingHtml(input, size, template.layout >= 3 || Boolean(input.association) || body.search(ASSOCIATION_TOKEN) >= 0);
     const placed = placeClosing(body, (template.show_employee_block ? employeeTable(employee) : "") + closing);
     if (placed !== null) return `${logoHtml(template)}<div class="contract-body">${placed}</div>`;
   }
@@ -476,7 +478,8 @@ async function renderEditor(input: RenderInput, scale: number): Promise<Rendered
     let end = y + avail;
     if (end >= content.height) end = content.height;
     else end = findCut(cctx, content.width, end, y + Math.floor(avail * 0.5));
-    const keep = keeps.find(([a, b]) => a > y && a < end && b > end && b - a <= avail);
+    // نهاية الكتلة مقرّبة لأعلى، فقد تتجاوز آخر الصورة ببكسل دون أن تحتاج صفحة جديدة
+    const keep = keeps.find(([a, b]) => a > y && a < end && Math.min(b, content.height) > end && b - a <= avail);
     if (keep) end = keep[0];
     slices.push([y, end]);
     y = end;

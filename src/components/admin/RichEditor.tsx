@@ -22,6 +22,7 @@ import {
 import { CONTRACT_VARIABLES } from "@/lib/utils";
 import { sanitizeHtml } from "@/lib/contract-engine";
 import { looksUntidy, plainToHtml, tidyContractHtml } from "@/lib/tidy-html";
+import { REPRESENTATIVE_VARIABLES } from "@/lib/custom-variables";
 import CustomVariablesModal from "./CustomVariablesModal";
 import { useAdmin } from "./AdminShell";
 
@@ -144,7 +145,7 @@ export default function RichEditor({ value, onChange, onTidied, fontSize = 15 }:
       </div>
       <div className="flex flex-wrap items-center gap-1.5 border-b border-gray-200 bg-gold-100/40 px-2 py-2">
         <span className="text-xs font-semibold text-gold-700">إدراج متغير:</span>
-        {[...CONTRACT_VARIABLES, { key: "التوقيع", label: "موضع التوقيع" }, { key: "توقيع_الجمعية", label: "موضع بيانات الجمعية وتوقيعها (يُعبّأ عند الاعتماد)" }].map((v) => (
+        {[...CONTRACT_VARIABLES, ...REPRESENTATIVE_VARIABLES.filter((v) => !(settings.contract_variables ?? []).some((c) => c.key === v.key)), { key: "التوقيع", label: "موضع التوقيع" }, { key: "توقيع_الجمعية", label: "موضع بيانات الجمعية وتوقيعها (يُعبّأ عند الاعتماد)" }].map((v) => (
           <button
             key={v.key}
             type="button"

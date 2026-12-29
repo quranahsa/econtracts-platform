@@ -129,8 +129,14 @@ export interface ContractRow {
   whatsapp_status: string | null;
 }
 
-/** 2: خاتمة التوقيعات في عمودين، وترقيم البنود في عمود مستقل */
-export const LAYOUT = 2;
+/** 2: خاتمة التوقيعات في عمودين، وترقيم البنود في عمود مستقل. 3: خانة الطرف الأول تظهر دائماً باسم ممثله ووظيفته */
+export const LAYOUT = 3;
+
+/** ممثل الجمعية (الطرف الأول) كما يظهر في العقد قبل الاعتماد، بلا صورة توقيعه */
+export interface Representative {
+  name: string;
+  title: string;
+}
 
 /** الكليشة العامة والمساحة المحجوزة لرأسها وتذييلها (مم) */
 export interface Letterhead {
@@ -153,6 +159,7 @@ export interface PublicTemplate {
   background_url: string | null;
   page_urls: string[];
   version: string;
+  representative?: Representative | null;
   /** إصدار شكل العقد (LAYOUT): العقد الموقّع يُعاد إصداره بالشكل الذي وُقّع به */
   layout: number;
   /** الكليشة العامة إن كانت هي الخلفية (margins أعلاه تشمل مساحتها) */

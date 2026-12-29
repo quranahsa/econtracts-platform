@@ -1,6 +1,6 @@
 /** تحويل قالب العقد إلى الصيغة العامة (روابط الأصول عبر /api/sign/asset) — مشترك بين الخادم والمتصفح */
 import { expandCustomVariables, templateVersion } from "./custom-variables";
-import { LAYOUT, type AppSettings, type ContractTemplate, type Letterhead, type Margins, type PublicTemplate } from "./types";
+import { LAYOUT, type AppSettings, type ContractTemplate, type Letterhead, type Margins, type PublicTemplate, type Representative } from "./types";
 
 export const DEFAULT_LOGO = "/brand-logo.png";
 
@@ -46,7 +46,7 @@ export function marginsWithin(m: Margins, l: Letterhead | null): Margins {
 /** letterhead: كليشة العقد (الحالية من الإعدادات، أو المحفوظة وقت التوقيع عند إعادة إصدار عقد) */
 export function toPublicTemplate(
   t: ContractTemplate,
-  settings: Pick<AppSettings, "logo_path" | "logo_on_contract" | "contract_variables">,
+  settings: Pick<AppSettings, "logo_path" | "logo_on_contract" | "contract_variables"> & { representative: Representative | null },
   letterhead: Letterhead | null,
   layout = LAYOUT,
 ): PublicTemplate {
@@ -65,10 +65,11 @@ export function toPublicTemplate(
     background_url: t.background_path ? `/api/sign/asset?template=${t.id}&kind=bg&v=${v}` : (letterhead?.url ?? null),
     letterhead,
     layout,
+    representative: settings.representative,
     page_urls: (t.pdf_page_paths ?? []).map(
       (_, i) => `/api/sign/asset?template=${t.id}&kind=page&i=${i}&v=${v}`,
     ),
-    version: templateVersion(t, settings.contract_variables, letterhead),
+    version: templateVersion(t, settings.contract_variables, letterhead, settings.representative),
     logo_url:
       settings.logo_on_contract !== false && t.mode === "editor" && !t.background_path && !letterhead
         ? logoUrl(settings)

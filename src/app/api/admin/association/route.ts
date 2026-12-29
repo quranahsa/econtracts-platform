@@ -3,6 +3,7 @@ import { query } from "@/lib/db/sql";
 import { loadRegenSource, readDataUrl } from "@/lib/edit-apply";
 import { contractLinks, notifyEmployee } from "@/lib/notify";
 import { baseUrl, errorJson, isUuid, json, loadSettings, logoUrl, sha256 } from "@/lib/server-data";
+import { invalidateTable } from "@/lib/cache";
 import { deleteObjects, objectExists, putObject } from "@/lib/storage/server";
 import { employeeInScope, getServiceSupabase, requireAdmin } from "@/lib/supabase/server";
 import { BUCKET_SIGNED, type AssociationSignatory, type Letterhead } from "@/lib/types";
@@ -25,18 +26,24 @@ interface Row {
 
 const MAX_SIGNATURE = 2 * 1024 * 1024;
 
-/** تنظيف بيانات الموقّع. تُرجع رسالة خطأ أو البيانات مع محتوى صورة التوقيع */
-function cleanSignatory(raw: Partial<AssociationSignatory> | undefined): string | { name: string; title: string; png: Buffer } {
+function cleanRepresentative(raw: Partial<AssociationSignatory> | undefined): string | { name: string; title: string } {
   const name = normalizeName(String(raw?.name ?? "")).slice(0, 120);
   const title = String(raw?.title ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
   if (!name) return "اكتب اسم موقّع الجمعية";
   if (!title) return "اكتب المسمى الوظيفي لموقّع الجمعية";
+  return { name, title };
+}
+
+/** تنظيف بيانات الموقّع. تُرجع رسالة خطأ أو البيانات مع محتوى صورة التوقيع */
+function cleanSignatory(raw: Partial<AssociationSignatory> | undefined): string | { name: string; title: string; png: Buffer } {
+  const who = cleanRepresentative(raw);
+  if (typeof who === "string") return who;
   const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(raw?.signature_data_url ?? ""));
   if (!m) return "أضف توقيع الجمعية واحفظه أولاً";
   const png = Buffer.from(m[1], "base64");
   if (png.length > MAX_SIGNATURE) return "حجم صورة التوقيع كبير جداً";
   if (png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") return "صورة التوقيع غير صالحة";
-  return { name, title, png };
+  return { ...who, png };
 }
 
 /** بصمة بيانات العقد: إن تغيّرت بين التجهيز والاعتماد فالملف المُصدَر قديم */
@@ -47,13 +54,15 @@ const fingerprint = (c: any) =>
   );
 
 export async function GET() {
-  if (!(await requireAdmin(["requests.decide", "settings.manage"]))) return errorJson("ليس لديك صلاحية لهذا الإجراء", 403);
+  const full = await requireAdmin(["requests.decide", "settings.manage"]);
+  // محرر العقود يحتاج الاسم والوظيفة للمعاينة، لا صورة التوقيع
+  if (!full && !(await requireAdmin("roles.view"))) return errorJson("ليس لديك صلاحية لهذا الإجراء", 403);
   try {
     const [r] = await query<Row>(`select name, title, signature_path from association_signatory where id = 1`);
     return json({
       name: r?.name ?? "",
       title: r?.title ?? "",
-      signature_data_url: r?.signature_path ? await readDataUrl(getServiceSupabase(), r.signature_path) : null,
+      signature_data_url: full && r?.signature_path ? await readDataUrl(getServiceSupabase(), r.signature_path) : null,
     });
   } catch (e) {
     return errorJson(e instanceof Error ? e.message : "خطأ في الخادم", 500);
@@ -76,6 +85,18 @@ export async function POST(req: Request) {
     if (!adminId) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
 
     if (b.action === "save") {
+      // الاسم والوظيفة يُحفظان ولو لم يُضف التوقيع بعد، ليظهرا في خاتمة العقود
+      if (!b.association?.signature_data_url) {
+        const who = cleanRepresentative(b.association);
+        if (typeof who === "string") return errorJson(who);
+        await query(
+          `insert into association_signatory (id, name, title) values (1, $1, $2)
+           on conflict (id) do update set name = excluded.name, title = excluded.title, updated_at = now()`,
+          [who.name, who.title],
+        );
+        invalidateTable("association_signatory");
+        return json({ ok: true });
+      }
       const a = cleanSignatory(b.association);
       if (typeof a === "string") return errorJson(a);
       const [prev] = await query<Row>(`select name, title, signature_path from association_signatory where id = 1`);
@@ -86,6 +107,7 @@ export async function POST(req: Request) {
          on conflict (id) do update set name = excluded.name, title = excluded.title, signature_path = excluded.signature_path, updated_at = now()`,
         [a.name, a.title, path],
       );
+      invalidateTable("association_signatory");
       if (prev?.signature_path) await deleteObjects(BUCKET_SIGNED, [prev.signature_path]).catch(() => undefined);
       return json({ ok: true });
     }

@@ -2,7 +2,9 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getServiceSupabase } from "./supabase/server";
-import type { AppSettings, ContractTemplate } from "./types";
+import type { AppSettings, ContractTemplate, Representative } from "./types";
+import { query } from "./db/sql";
+import { withRepresentative } from "./custom-variables";
 import { cached } from "./cache";
 import { publicOrigin } from "./origin";
 import { reportError } from "./monitoring";
@@ -20,6 +22,18 @@ export async function loadSettings(): Promise<AppSettings> {
   });
   // نسخة حتى لا يُعدَّل الكائن المشترك بالخطأ
   return { ...s };
+}
+
+/** الإعدادات مع ممثل الجمعية، لعرض العقود الجديدة وتوقيعها */
+export async function loadContractSettings() {
+  const [settings, saved] = await Promise.all([
+    loadSettings(),
+    cached("representative", { ttl: 30_000, tables: ["association_signatory"] }, async () => {
+      const [r] = await query<Representative>(`select name, title from association_signatory where id = 1`);
+      return r ?? null;
+    }),
+  ]);
+  return { ...settings, ...withRepresentative(settings.contract_variables, saved) };
 }
 
 export { logoUrl, templateLetterhead, toPublicTemplate } from "./template-public";

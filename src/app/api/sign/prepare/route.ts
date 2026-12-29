@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { errorJson, isUuid, json, loadRoleWithTemplate, loadSettings, newSecret, sha256, templateLetterhead } from "@/lib/server-data";
+import { errorJson, isUuid, json, loadRoleWithTemplate, loadContractSettings, newSecret, sha256, templateLetterhead } from "@/lib/server-data";
 import { templateVersion, usedVariables } from "@/lib/custom-variables";
 import { getServiceSupabase } from "@/lib/supabase/server";
 import { BUCKET_SIGNED, LAYOUT } from "@/lib/types";
@@ -41,7 +41,7 @@ export async function POST(req: Request) {
   try {
     const b = (await req.json().catch(() => ({}))) as PrepareBody;
     const sb = getServiceSupabase();
-    const settings = await loadSettings();
+    const settings = await loadContractSettings();
     const cc = settings.default_country_code;
 
     const nationalId = normalizeNationalId(b.national_id ?? "");
@@ -117,7 +117,7 @@ export async function POST(req: Request) {
     const template = role.contract_templates;
     if (!template) return errorJson("لا يوجد عقد لهذه الوظيفة", 404);
     const letterhead = templateLetterhead(template, settings);
-    if (b.template_version && b.template_version !== templateVersion(template, settings.contract_variables, letterhead)) {
+    if (b.template_version && b.template_version !== templateVersion(template, settings.contract_variables, letterhead, settings.representative)) {
       return errorJson("تم تحديث نص العقد من قبل الإدارة، يرجى تحديث الصفحة ومراجعة العقد من جديد", 409);
     }
 
@@ -196,6 +196,7 @@ export async function POST(req: Request) {
           // الكليشة العامة التي وقّع عليها (null: بدونها)
           letterhead,
           layout: LAYOUT,
+          representative: settings.representative,
         },
         upload_secret_hash: sha256(secret),
         ip_address: (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || null,
