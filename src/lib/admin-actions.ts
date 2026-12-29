@@ -1,10 +1,11 @@
 "use client";
 import type { DbClient as SupabaseClient } from "@/lib/db/client-types";
+import { normalizeOrigin } from "./origin";
 import { BUCKET_SIGNED, type AppSettings } from "./types";
 import { COMPLETE_PROFILE_MESSAGE, fillVariables, waMeLink } from "./utils";
 
 export function siteBase(settings: AppSettings): string {
-  return (settings.public_base_url || window.location.origin).replace(/\/+$/, "");
+  return normalizeOrigin(settings.public_base_url) ?? window.location.origin;
 }
 
 export function signLink(settings: AppSettings, inviteToken: string): string {

@@ -13,6 +13,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { SignJWT, jwtVerify } from "jose";
 import { query } from "@/lib/db/sql";
 import { cached } from "@/lib/cache";
+import { publicOrigin } from "@/lib/origin";
 
 /**
  * تخزين الملفات (العقود الموقعة، الكليشة، الشعار)
@@ -327,11 +328,11 @@ async function siteOrigin(): Promise<string> {
       const r = await query<{ public_base_url: string | null }>(`select public_base_url from app_settings where id = 1`);
       return r[0]?.public_base_url ?? null;
     });
-    if (url) return url.replace(/\/+$/, "");
+    if (!url && process.env.NODE_ENV !== "production") return ""; // التطوير: رابط نسبي
+    return publicOrigin(url);
   } catch {
-    /* تجاهل */
+    return publicOrigin(null);
   }
-  return (process.env.SITE_URL || process.env.NEXT_PUBLIC_SITE_URL || "").replace(/\/+$/, "");
 }
 
 export async function signedGetUrl(bucket: string, path: string, ttl: number, download?: string | boolean) {

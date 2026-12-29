@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { getServiceSupabase } from "./supabase/server";
 import type { AppSettings, ContractTemplate } from "./types";
 import { cached } from "./cache";
+import { publicOrigin } from "./origin";
 import { reportError } from "./monitoring";
 
 /**
@@ -72,10 +73,9 @@ export function clientIp(req: Request): string {
 }
 
 export function baseUrl(req: Request, settings: AppSettings): string {
-  if (settings.public_base_url) return settings.public_base_url.replace(/\/+$/, "");
-  if (process.env.NEXT_PUBLIC_SITE_URL) return process.env.NEXT_PUBLIC_SITE_URL.replace(/\/+$/, "");
-  const u = new URL(req.url);
-  return `${u.protocol}//${u.host}`;
+  // خلف الوسيط (proxy) يكون req.url عنواناً داخلياً مثل 0.0.0.0:3000، فلا يُستخدم إلا في التطوير
+  if (process.env.NODE_ENV !== "production" && !settings.public_base_url) return new URL(req.url).origin;
+  return publicOrigin(settings.public_base_url);
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

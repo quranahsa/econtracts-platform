@@ -9,6 +9,7 @@ import { toast } from "@/components/admin/toast";
 import { confirmDialog } from "@/components/admin/confirm";
 import { BUCKET_TEMPLATES } from "@/lib/types";
 import { compressImage } from "@/lib/file-tools";
+import { normalizeOrigin } from "@/lib/origin";
 import type { AppSettings } from "@/lib/types";
 import { cn, normalizeContactNumber, validateContactNumber } from "@/lib/utils";
 
@@ -117,6 +118,11 @@ function SettingsForm() {
       }
     }
     if (!next.contract_year || next.contract_year < 2000) return fail("سنة العقد غير صحيحة");
+    if (next.public_base_url?.trim()) {
+      const origin = normalizeOrigin(next.public_base_url);
+      if (!origin) return fail("رابط المنصة العام غير صحيح، مثال: https://mithaq.q-h.sa");
+      next.public_base_url = origin;
+    }
     next.contact_men = normalizeContactNumber(next.contact_men) || null;
     next.contact_women = normalizeContactNumber(next.contact_women) || null;
     if (validateContactNumber(next.contact_men ?? "")) return fail("رقم تواصل الرجال غير صحيح");
@@ -126,7 +132,7 @@ function SettingsForm() {
     const { id, ...rest } = next;
     const { error } = await supabase
       .from("app_settings")
-      .update({ ...rest, public_base_url: rest.public_base_url?.trim() || null, whatsapp_text_endpoint: rest.whatsapp_text_endpoint?.trim() || null })
+      .update({ ...rest, public_base_url: rest.public_base_url || null, whatsapp_text_endpoint: rest.whatsapp_text_endpoint?.trim() || null })
       .eq("id", 1);
     setSaving(false);
     if (error) return fail(error.message);

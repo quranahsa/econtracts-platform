@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { CheckCircle2, Link2, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "./toast";
+import { normalizeOrigin } from "@/lib/origin";
 import type { AppSettings } from "@/lib/types";
 import {
   SANAD_ROLES,
@@ -48,7 +49,7 @@ export default function SanadCard({
   const [phoneId, setPhoneId] = useState("");
   const [choices, setChoices] = useState<Partial<Record<SanadRole, Choice>>>({});
 
-  const base = (settings.public_base_url?.trim() || (typeof window === "undefined" ? "" : window.location.origin)).replace(/\/+$/, "");
+  const base = normalizeOrigin(settings.public_base_url) ?? (typeof window === "undefined" ? "" : window.location.origin);
 
   const available = (phones: SanadPhone[], templates: SanadTemplate[], id: string) => {
     const waba = phones.find((p) => p.id === id)?.waba_id;
@@ -107,6 +108,7 @@ export default function SanadCard({
     setBusy("save");
     const ok = await onSave({
       whatsapp_enabled: true,
+      public_base_url: base,
       whatsapp_endpoint: SANAD_SEND_URL,
       whatsapp_text_endpoint: SANAD_SEND_URL,
       whatsapp_body_format: "json",
