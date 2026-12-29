@@ -123,7 +123,19 @@ registerJob("backup", async () => {
 // ---------------------------------------------------------------------------
 // الجدولة: مرة يومياً بعد الساعة 3 فجراً بتوقيت الرياض (dedupe_key يمنع التكرار بين النسخ)
 // ---------------------------------------------------------------------------
+let bootChecked = false;
+
 async function schedule() {
+  // بعد كل تشغيل للخادم: إن لم تنجح أي نسخة خلال 24 ساعة (مثلاً فشلت نسخة اليوم قبل إصلاح)، تُؤخذ نسخة الآن
+  if (!bootChecked && process.env.BACKUPS_ENABLED !== "false") {
+    bootChecked = true;
+    const ok = await query(
+      `select 1 from jobs where kind = 'backup' and status = 'done' and finished_at > now() - interval '24 hours' limit 1`,
+    );
+    if (!ok.length) {
+      await enqueue("backup", {}, { dedupeKey: `backup:boot:${new Date().toISOString().slice(0, 13)}`, maxAttempts: 2 });
+    }
+  }
   const riyadh = new Date(Date.now() + 3 * 3600_000);
   if (riyadh.getUTCHours() < Number(process.env.BACKUP_HOUR ?? 3)) return;
   const day = riyadh.toISOString().slice(0, 10);

@@ -14,7 +14,7 @@ interface Backup {
 /** بطاقة النسخ الاحتياطية (صفحة الإعدادات) */
 export default function BackupsCard() {
   const [list, setList] = useState<Backup[] | null>(null);
-  const [last, setLast] = useState<{ status: string; last_error: string | null } | null>(null);
+  const [last, setLast] = useState<{ status: string; last_error: string | null; created_at?: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -39,7 +39,9 @@ export default function BackupsCard() {
       const r = await fetch("/api/admin/backups", { method: "POST" });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
       toast("بدأت النسخة الاحتياطية، ستظهر هنا خلال دقيقة", "success");
-      setTimeout(() => void load(), 30_000);
+      setLast(null);
+      // تحديث القائمة عدة مرات حتى تظهر النسخة الجديدة
+      [5_000, 15_000, 35_000, 70_000].forEach((ms) => setTimeout(() => void load(), ms));
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
@@ -61,7 +63,11 @@ export default function BackupsCard() {
         نسخة كاملة لقاعدة البيانات تلقائياً كل يوم الساعة 3 فجراً، وتُحفظ آخر 14 يوماً في مساحة التخزين.
       </p>
       {last?.status === "failed" && (
-        <p className="rounded-lg bg-red-50 p-2 text-xs text-red-700">فشلت آخر نسخة: {last.last_error}</p>
+        <p className="rounded-lg bg-red-50 p-2 text-xs text-red-700">
+          فشلت آخر محاولة
+          {last.created_at ? ` (${new Date(last.created_at).toLocaleString("ar-SA-u-nu-latn", { dateStyle: "medium", timeStyle: "short" })})` : ""}:{" "}
+          {last.last_error}. اضغط «نسخة احتياطية الآن» لإعادة المحاولة.
+        </p>
       )}
       {list === null ? (
         <Loader2 className="size-4 animate-spin text-gray-400" />
