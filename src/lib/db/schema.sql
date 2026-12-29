@@ -155,6 +155,8 @@ alter table public.app_settings add column if not exists whatsapp_text_endpoint 
 alter table public.app_settings add column if not exists logo_path text;                       -- شعار الجمعية (bucket templates)
 alter table public.app_settings add column if not exists logo_on_contract boolean not null default true; -- إظهار الشعار أعلى العقد
 alter table public.app_settings add column if not exists whatsapp_text_body_template text not null default '{"phone":"{{phone}}","message":"{{message}}"}';
+alter table public.app_settings add column if not exists contact_men text;                     -- رقم تواصل الرجال (صفحة التوقيع والرئيسية)
+alter table public.app_settings add column if not exists contact_women text;                   -- رقم تواصل النساء
 insert into public.app_settings (id) values (1) on conflict (id) do nothing;
 
 -- ---------------------------------------------------------------------

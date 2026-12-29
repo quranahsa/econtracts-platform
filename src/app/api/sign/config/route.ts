@@ -26,6 +26,8 @@ export async function GET() {
       default_country_code: settings.default_country_code,
       consent_text: settings.consent_text,
       logo_url: logoUrl(settings),
+      contact_men: settings.contact_men ?? null,
+      contact_women: settings.contact_women ?? null,
       roles: roles ?? [],
     };
     return json(cfg);

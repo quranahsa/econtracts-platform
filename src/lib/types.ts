@@ -52,6 +52,8 @@ export interface AppSettings {
   whatsapp_reminder_message: string;
   logo_path?: string | null;
   logo_on_contract?: boolean;
+  contact_men?: string | null;
+  contact_women?: string | null;
 }
 
 export interface EmployeeStatusRow {
@@ -128,6 +130,8 @@ export interface PublicConfig {
   default_country_code: string;
   consent_text: string;
   logo_url: string | null;
+  contact_men: string | null;
+  contact_women: string | null;
   roles: Array<Pick<JobRole, "id" | "name">>;
 }
 

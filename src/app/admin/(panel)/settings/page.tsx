@@ -11,7 +11,7 @@ import { confirmDialog } from "@/components/admin/confirm";
 import { BUCKET_TEMPLATES } from "@/lib/types";
 import { compressImage } from "@/lib/file-tools";
 import type { AppSettings } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { cn, normalizeContactNumber, validateContactNumber } from "@/lib/utils";
 
 type Preset = {
   name: string;
@@ -106,6 +106,10 @@ export default function SettingsPage() {
       }
     }
     if (!next.contract_year || next.contract_year < 2000) return fail("سنة العقد غير صحيحة");
+    next.contact_men = normalizeContactNumber(next.contact_men) || null;
+    next.contact_women = normalizeContactNumber(next.contact_women) || null;
+    if (validateContactNumber(next.contact_men ?? "")) return fail("رقم تواصل الرجال غير صحيح");
+    if (validateContactNumber(next.contact_women ?? "")) return fail("رقم تواصل النساء غير صحيح");
     setSaving(true);
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { id, ...rest } = next;
@@ -254,6 +258,28 @@ export default function SettingsPage() {
           </Field>
           <Field label="رمز الدولة الافتراضي">
             <input className="input" dir="ltr" value={s.default_country_code} onChange={(e) => set("default_country_code", e.target.value.replace(/\D/g, ""))} />
+          </Field>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="رقم تواصل الرجال" hint="يظهر في الصفحة الرئيسية وصفحة توقيع العقد (اتركه فارغاً لإخفائه)">
+            <input
+              className="input"
+              type="tel"
+              dir="ltr"
+              placeholder="05XXXXXXXX"
+              value={s.contact_men ?? ""}
+              onChange={(e) => set("contact_men", e.target.value)}
+            />
+          </Field>
+          <Field label="رقم تواصل النساء" hint="يظهر في الصفحة الرئيسية وصفحة توقيع العقد (اتركه فارغاً لإخفائه)">
+            <input
+              className="input"
+              type="tel"
+              dir="ltr"
+              placeholder="05XXXXXXXX"
+              value={s.contact_women ?? ""}
+              onChange={(e) => set("contact_women", e.target.value)}
+            />
           </Field>
         </div>
         <Field label="نص الإقرار الإلزامي قبل التوقيع">

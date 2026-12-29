@@ -94,6 +94,21 @@ export function displayPhone(phone: string, countryCode = "966"): string {
   return "+" + phone;
 }
 
+/** رقم التواصل العام: جوال أو هاتف ثابت أو رقم موحّد — يُحفظ كما أُدخل بأرقام لاتينية دون فواصل */
+export function normalizeContactNumber(input: string | null | undefined): string {
+  const t = toLatinDigits(input ?? "").trim();
+  const d = onlyDigits(t);
+  return d && t.startsWith("+") ? "+" + d : d;
+}
+
+export function validateContactNumber(n: string): string | null {
+  return !n || /^\+?\d{7,15}$/.test(n) ? null : "رقم التواصل غير صحيح";
+}
+
+export function contactTelHref(n: string): string {
+  return "tel:" + normalizeContactNumber(n);
+}
+
 export function maskPhone(phone: string, countryCode = "966"): string {
   const p = displayPhone(phone, countryCode);
   if (p.length < 6) return p;

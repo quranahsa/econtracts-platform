@@ -19,6 +19,7 @@ import {
 import SignatureInput from "@/components/SignatureInput";
 import SignedEditRequest from "./SignedEditRequest";
 import EditByLink from "./EditByLink";
+import ContactNumbers from "@/components/ContactNumbers";
 import ContractPreview from "@/components/ContractPreview";
 import { getBrowserSupabase } from "@/lib/supabase/client";
 import {
@@ -452,7 +453,7 @@ export default function SignFlow() {
   }
   if (editToken && config) {
     return (
-      <Shell orgName={config.org_name} year={config.contract_year} logoUrl={config.logo_url}>
+      <Shell orgName={config.org_name} year={config.contract_year} logoUrl={config.logo_url} config={config}>
         <EditByLink token={editToken} config={config} />
       </Shell>
     );
@@ -468,7 +469,7 @@ export default function SignFlow() {
   }
 
   return (
-    <Shell orgName={config.org_name} year={config.contract_year} step={step} logoUrl={config.logo_url}>
+    <Shell orgName={config.org_name} year={config.contract_year} step={step} logoUrl={config.logo_url} config={config}>
       {step === "form" && (
         <section className="card p-5 sm:p-6">
           <h2 className="text-lg font-bold text-gray-900">بيانات الموظف</h2>
@@ -909,9 +910,12 @@ export function Shell({
   year,
   step,
   logoUrl,
+  config,
 }: {
   children: React.ReactNode;
   logoUrl?: string | null;
+  /** لعرض رقمي التواصل أسفل الصفحة */
+  config?: Pick<PublicConfig, "contact_men" | "contact_women">;
   orgName?: string;
   year?: number;
   step?: Step;
@@ -970,7 +974,10 @@ export function Shell({
           </ol>
         )}
       </header>
-      <main className="relative mx-auto -mt-10 max-w-2xl px-3 sm:px-4">{children}</main>
+      <main className="relative mx-auto -mt-10 max-w-2xl px-3 sm:px-4">
+        {children}
+        <ContactNumbers men={config?.contact_men} women={config?.contact_women} className="mt-5" />
+      </main>
       <footer className="mt-8 text-center text-xs text-gray-400">
         بياناتك محمية ولا تُستخدم إلا لأغراض التعاقد
       </footer>

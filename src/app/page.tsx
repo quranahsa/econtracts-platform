@@ -1,5 +1,16 @@
+import { Suspense } from "react";
+import { connection } from "next/server";
 import Link from "next/link";
 import { FileSignature, LayoutDashboard, ShieldCheck, Smartphone, Archive } from "lucide-react";
+import ContactNumbers from "@/components/ContactNumbers";
+import { loadSettings } from "@/lib/server-data";
+
+/** رقما التواصل من الإعدادات — تعذّر قراءتهما لا يوقف الصفحة الرئيسية */
+async function HomeContacts() {
+  await connection();
+  const s = await loadSettings().catch(() => null);
+  return <ContactNumbers dark men={s?.contact_men} women={s?.contact_women} className="mt-8" />;
+}
 
 export default function Home() {
   return (
@@ -31,6 +42,9 @@ export default function Home() {
               <LayoutDashboard className="size-5" /> لوحة تحكم الموارد البشرية
             </Link>
           </div>
+          <Suspense fallback={null}>
+            <HomeContacts />
+          </Suspense>
         </div>
 
         <div className="grid gap-3 text-sm sm:grid-cols-3">
