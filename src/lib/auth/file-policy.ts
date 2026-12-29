@@ -15,6 +15,14 @@ export async function canReadFile(bucket: string, path: string): Promise<boolean
   if (bucket !== "signed-contracts") return false;
   // صورة توقيع الجمعية لا تُنزَّل منفردة (تظهر داخل العقد فقط)
   if (path.startsWith("association/") || path.endsWith("-assoc-signature.png")) return false;
+  if (a.gender_scope) {
+    const own = await query(
+      `select 1 from contracts c join employees e on e.id = c.employee_id
+        where e.gender = $2 and $1 in (${CONTRACT_FILE_COLUMNS.map((k) => `c.${k}`).join(", ")}) limit 1`,
+      [path, a.gender_scope],
+    );
+    if (!own.length) return false;
+  }
   if (hasPermission(a, "archive.view")) return true;
   if (!hasPermission(a, "requests.view")) return false;
   // من يراجع الطلبات فقط يفتح العقود التي تنتظر الاعتماد دون بقية الأرشيف

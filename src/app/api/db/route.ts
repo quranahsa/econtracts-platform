@@ -26,5 +26,5 @@ export async function POST(req: Request) {
   if (!allowed) return errorJson("ليس لديك صلاحية لهذا الإجراء", 403);
   // حد أعلى لعدد الصفوف في الطلب الواحد من المتصفح (الصفحات تجلب على دفعات أو 20 صفاً)
   if (plan.action === "select" && !plan.head && (plan.limit == null || plan.limit > 1000)) plan.limit = 1000;
-  return json(redactResult(access, await executePlan(plan)));
+  return json(redactResult(access, await executePlan(plan, access.gender_scope)));
 }

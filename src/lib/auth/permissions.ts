@@ -1,4 +1,5 @@
 /** صلاحيات مستخدمي لوحة التحكم (مشتركة بين الواجهة والخادم) */
+import type { Gender } from "@/lib/utils";
 
 export const PERMISSION_GROUPS = [
   {
@@ -85,6 +86,13 @@ export interface Access {
   /** مدير كامل الصلاحيات: كل شيء، ومنه إدارة المستخدمين */
   is_super: boolean;
   permissions: Permission[];
+  /** يرى بيانات الرجال فقط أو النساء فقط، أو الجميع (null) */
+  gender_scope: Gender | null;
+}
+
+/** النسخة الاحتياطية تحوي بيانات الجميع، فلا تُمنح لمن حُدّد نطاقه برجال أو نساء */
+export function permissionsForScope(permissions: Permission[], scope: Gender | null): Permission[] {
+  return scope ? permissions.filter((p) => p !== "backups.manage") : permissions;
 }
 
 export function hasPermission(a: Access | null | undefined, need: Permission | readonly Permission[]): boolean {

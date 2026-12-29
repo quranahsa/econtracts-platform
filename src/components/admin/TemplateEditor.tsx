@@ -30,7 +30,7 @@ import {
   type SignatureBox,
 } from "@/lib/types";
 import { expandCustomVariables } from "@/lib/custom-variables";
-import { buildContractVars, cn } from "@/lib/utils";
+import { buildContractVars, cn, CONTRACT_TYPES, contractTypeLabel, type Gender } from "@/lib/utils";
 
 interface LocalPdf {
   source: File;
@@ -47,7 +47,7 @@ const SAMPLE = {
 };
 
 export default function TemplateEditor() {
-  const { supabase, settings } = useAdmin();
+  const { supabase, settings, access } = useAdmin();
   const roleId = useSearchParams().get("role");
   const [role, setRole] = useState<JobRole | null>(null);
   const [tpl, setTpl] = useState<ContractTemplate | null>(null);
@@ -90,6 +90,29 @@ export default function TemplateEditor() {
   const update = <K extends keyof ContractTemplate>(k: K, v: ContractTemplate[K]) => {
     setTpl((t) => (t ? { ...t, [k]: v } : t));
     setDirty(true);
+  };
+
+  /** نوع العقد يُحفظ مباشرة على الوظيفة، ويحدد قسم موظفيها */
+  const changeType = async (gender: Gender | null) => {
+    if (!role) return;
+    const ok = await confirmDialog({
+      title: "تغيير نوع العقد",
+      message: gender ? (
+        <>
+          يصبح عقد <b>{role.name}</b> {contractTypeLabel(gender)}، ويُسجَّل جميع موظفي الوظيفة في قسم {gender === "male" ? "الرجال" : "النساء"}.
+        </>
+      ) : (
+        <>
+          يصبح عقد <b>{role.name}</b> مشتركاً للرجال والنساء. الموظفون الحاليون يبقون في أقسامهم المسجلة.
+        </>
+      ),
+      confirmText: "نعم، غيّره",
+    });
+    if (!ok) return;
+    const { error } = await supabase.from("job_roles").update({ gender }).eq("id", role.id);
+    if (error) return toast(error.message, "error");
+    setRole({ ...role, gender });
+    toast("تم حفظ نوع العقد");
   };
 
   // ----------------------------------------------------------------- رفع الملفات
@@ -344,6 +367,18 @@ export default function TemplateEditor() {
         subtitle="صمّم نص العقد أو ارفع ملفاً جاهزاً، وأضف الكليشة الرسمية"
         actions={
           <>
+            {!access.gender_scope && (
+              <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                نوع العقد
+                <select className="input w-auto" value={role.gender ?? ""} onChange={(e) => void changeType((e.target.value || null) as Gender | null)}>
+                  {CONTRACT_TYPES.map((t) => (
+                    <option key={t.label} value={t.value ?? ""}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <button
               className="btn-outline text-red-600 hover:bg-red-50"
               onClick={deleteTemplate}

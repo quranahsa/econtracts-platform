@@ -4,7 +4,7 @@ import { loadRegenSource, readDataUrl } from "@/lib/edit-apply";
 import { contractLinks, notifyEmployee } from "@/lib/notify";
 import { baseUrl, errorJson, isUuid, json, loadSettings, logoUrl, sha256 } from "@/lib/server-data";
 import { deleteObjects, objectExists, putObject } from "@/lib/storage/server";
-import { getServiceSupabase, requireAdmin } from "@/lib/supabase/server";
+import { employeeInScope, getServiceSupabase, requireAdmin } from "@/lib/supabase/server";
 import { BUCKET_SIGNED, type AssociationSignatory } from "@/lib/types";
 import { fillVariables, normalizeName } from "@/lib/utils";
 import { messageVars } from "@/lib/whatsapp";
@@ -96,6 +96,7 @@ export async function POST(req: Request) {
     const settings = await loadSettings();
     const { data: c } = await sb.from("contracts").select("*").eq("id", b.contract_id).maybeSingle();
     if (!c) return errorJson("العقد غير موجود", 404);
+    if (!(await employeeInScope(c.employee_id))) return errorJson("ليس لديك صلاحية لبيانات هذا الموظف", 403);
     if (c.status !== "signed" || !c.pdf_path || !c.image_path) return errorJson("لم يكتمل توقيع الموظف على هذا العقد");
     if (c.assoc_signed_at) return errorJson("وقّعت الجمعية هذا العقد مسبقاً");
 

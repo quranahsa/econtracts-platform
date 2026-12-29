@@ -1,4 +1,5 @@
 import "server-only";
+import type { Gender } from "@/lib/utils";
 
 /**
  * البيانات الناقصة بصيغة SQL (على العرض employee_status).
@@ -14,8 +15,13 @@ export const INCOMPLETE_SQL = `(
 )`;
 
 /** شروط فلترة لوحة المتابعة (بحث + وظيفة + حالة) بصيغة SQL مع معاملات */
-export function trackingWhere(sp: { q?: string | null; role?: string | null; status?: string | null }, params: unknown[]): string {
+export function trackingWhere(sp: { q?: string | null; role?: string | null; status?: string | null; scope?: Gender | null }, params: unknown[]): string {
   const conds: string[] = [];
+  // نطاق المستخدم (رجال/نساء)
+  if (sp.scope) {
+    params.push(sp.scope);
+    conds.push(`gender = $${params.length}`);
+  }
   const q = (sp.q ?? "").trim().slice(0, 100);
   if (q) {
     params.push(`%${q.replace(/[\\%_]/g, "\\$&")}%`);

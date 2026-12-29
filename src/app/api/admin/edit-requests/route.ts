@@ -2,7 +2,7 @@ import { applyEdit, cleanEditData, issueFinishSecret, notifyEditApproved, notify
 import { CONTRACT_REJECTED_MESSAGE, EDIT_LINK_MESSAGE, notifyEmployee } from "@/lib/notify";
 import { BUCKET_SIGNED, contractFiles } from "@/lib/types";
 import { baseUrl, errorJson, isUuid, json, loadSettings, sha256 } from "@/lib/server-data";
-import { getServiceSupabase, requireAdmin } from "@/lib/supabase/server";
+import { employeeInScope, getServiceSupabase, requireAdmin } from "@/lib/supabase/server";
 import { fillVariables } from "@/lib/utils";
 
 /**
@@ -37,6 +37,7 @@ export async function POST(req: Request) {
 
     if (b.action === "link") {
       if (!isUuid(b.employee_id)) return errorJson("الموظف غير محدد");
+      if (!(await employeeInScope(b.employee_id))) return errorJson("ليس لديك صلاحية لبيانات هذا الموظف", 403);
       const { data: emp } = await sb.from("employees").select("id,full_name,phone").eq("id", b.employee_id).maybeSingle();
       if (!emp) return errorJson("الموظف غير موجود", 404);
       if (!emp.phone) return errorJson("لا يوجد رقم جوال لهذا الموظف، أضفه أولاً");
@@ -60,6 +61,7 @@ export async function POST(req: Request) {
       if (!isUuid(b.contract_id)) return errorJson("العقد غير محدد");
       const { data: c } = await sb.from("contracts").select("*").eq("id", b.contract_id).maybeSingle();
       if (!c) return errorJson("العقد غير موجود", 404);
+      if (!(await employeeInScope(c.employee_id))) return errorJson("ليس لديك صلاحية لبيانات هذا الموظف", 403);
       if (c.approval_status !== "pending") return errorJson("تمت معالجة هذا العقد مسبقاً");
 
       // رفض: حذف العقد وملفاته، ثم إبلاغ الموظف
@@ -86,6 +88,7 @@ export async function POST(req: Request) {
     if (!isUuid(b.id)) return errorJson("الطلب غير محدد");
     const { data: r } = await sb.from("edit_requests").select("*").eq("id", b.id).maybeSingle();
     if (!r) return errorJson("الطلب غير موجود", 404);
+    if (!(await employeeInScope(r.employee_id))) return errorJson("ليس لديك صلاحية لبيانات هذا الموظف", 403);
 
     if (b.action === "finish") {
       if (!b.secret || r.upload_secret_hash !== sha256(b.secret)) return errorJson("طلب غير صالح", 403);

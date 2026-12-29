@@ -9,7 +9,7 @@ import type { EmployeeStatusRow } from "@/lib/types";
 
 const PAGE_SIZE = 20;
 const COLUMNS =
-  "id, full_name, national_id, phone, email, role_id, role_name, invite_token, reminders_sent, last_reminded_at, signed_at, pdf_path, image_path, file_name, is_signed, national_address, source, approval_status";
+  "id, full_name, national_id, phone, email, role_id, role_name, invite_token, reminders_sent, last_reminded_at, signed_at, pdf_path, image_path, file_name, is_signed, national_address, source, approval_status, gender";
 
 const withMissing = (rows: EmployeeStatusRow[]) => rows.map((r) => ({ ...r, missing: missingFields(r) }));
 
@@ -25,7 +25,7 @@ export async function GET(req: Request) {
     return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   try {
     const params: unknown[] = [];
-    const where = trackingWhere({ q: sp.get("q"), role: sp.get("role"), status: sp.get("status") }, params);
+    const where = trackingWhere({ q: sp.get("q"), role: sp.get("role"), status: sp.get("status"), scope: access.gender_scope }, params);
 
     if (sp.get("export") === "1") {
       const rows = await query<EmployeeStatusRow>(
@@ -49,7 +49,8 @@ export async function GET(req: Request) {
         ? Promise.resolve(null)
         : query<{ role_id: string | null; name: string | null; total: number; signed: number }>(
             `select role_id, max(role_name) as name, count(*) as total, count(*) filter (where is_signed) as signed
-               from employee_status group by role_id order by max(role_name) nulls last`,
+               from employee_status where $1::text is null or gender = $1 group by role_id order by max(role_name) nulls last`,
+            [access.gender_scope],
           ),
     ]);
     return json({

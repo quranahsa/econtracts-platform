@@ -112,7 +112,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
           ...base,
           settings: null as unknown as AppSettings,
           reloadSettings: async () => {},
-          access: { is_super: false, permissions: [] },
+          access: { is_super: false, permissions: [], gender_scope: null },
           can: () => false,
         });
         setState("denied");
@@ -205,7 +205,8 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
             </div>
             <div className="min-w-0">
               <p className="truncate font-bold">{ctx!.settings.org_name}</p>
-              <p className="text-xs text-white/60">الموارد البشرية · {ctx!.settings.contract_year}</p>
+              <p className="text-xs text-white/60">الموارد البشرية · {ctx!.settings.contract_year}
+                {access.gender_scope && (access.gender_scope === "male" ? " · الرجال فقط" : " · النساء فقط")}</p>
             </div>
           </div>
           <nav className="flex-1 space-y-1 p-3">

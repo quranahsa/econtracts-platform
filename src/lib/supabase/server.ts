@@ -4,7 +4,8 @@ import { query } from "@/lib/db/sql";
 import { executePlan } from "@/lib/db/sql";
 import { QueryBuilder } from "@/lib/db/query";
 import type { DbClient, StorageApi } from "@/lib/db/client-types";
-import { hasPermission, normalizePermissions, type Access, type Permission } from "@/lib/auth/permissions";
+import type { Gender } from "@/lib/utils";
+import { hasPermission, normalizePermissions, permissionsForScope, type Access, type Permission } from "@/lib/auth/permissions";
 import { readSessionToken, SESSION_COOKIE, type SessionUser } from "@/lib/auth/session";
 import {
   deleteObjects,
@@ -102,12 +103,19 @@ export interface AdminAccess extends Access {
 /** صلاحيات الحساب كما هي الآن في قاعدة البيانات (أي تغيير يسري فوراً)، أو null إن حُذف أو أُوقف */
 export async function getAccess(id: string): Promise<AdminAccess | null> {
   try {
-    const r = await query<{ is_super: boolean; permissions: string[]; full_name: string | null }>(
-      `select is_super, permissions, full_name from admins where user_id = $1 and is_active`,
+    const r = await query<{ is_super: boolean; permissions: string[]; full_name: string | null; gender_scope: Gender | null }>(
+      `select is_super, permissions, full_name, gender_scope from admins where user_id = $1 and is_active`,
       [id],
     );
     if (!r[0]) return null;
-    return { id, full_name: r[0].full_name, is_super: r[0].is_super, permissions: normalizePermissions(r[0].permissions) };
+    const scope = r[0].is_super ? null : r[0].gender_scope;
+    return {
+      id,
+      full_name: r[0].full_name,
+      is_super: r[0].is_super,
+      permissions: permissionsForScope(normalizePermissions(r[0].permissions), scope),
+      gender_scope: scope,
+    };
   } catch {
     return null;
   }
@@ -116,6 +124,15 @@ export async function getAccess(id: string): Promise<AdminAccess | null> {
 export async function currentAccess(): Promise<AdminAccess | null> {
   const u = await currentSessionUser();
   return u ? getAccess(u.id) : null;
+}
+
+/** هل بيانات هذا الموظف ضمن نطاق المستخدم الحالي (رجال/نساء)؟ من لم يُحدَّد جنسه يراه من نطاقه الجميع فقط */
+export async function employeeInScope(employeeId: string): Promise<boolean> {
+  const a = await currentAccess();
+  if (!a) return false;
+  if (!a.gender_scope) return true;
+  const r = await query(`select 1 from employees where id = $1 and gender = $2`, [employeeId, a.gender_scope]);
+  return r.length > 0;
 }
 
 export async function isAdminId(id: string): Promise<boolean> {

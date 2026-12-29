@@ -16,7 +16,7 @@ export async function POST(req: Request) {
 
     let query = sb
       .from("employees")
-      .select("id,full_name,national_id,phone,email,role_id,national_address,job_roles(name)");
+      .select("id,full_name,national_id,phone,email,role_id,national_address,gender,job_roles(name)");
     let byToken = false;
     if (body.token && isUuid(body.token)) {
       query = query.eq("invite_token", body.token);
@@ -54,6 +54,7 @@ export async function POST(req: Request) {
         phone: current ? undefined : displayPhone(emp.phone, cc),
         email: current ? undefined : (emp.email ?? ""),
         national_address: current ? undefined : (emp.national_address ?? ""),
+        gender: current ? undefined : (emp.gender ?? null),
         name_complete: !validateFullName(emp.full_name),
         phone_masked: maskPhone(emp.phone, cc),
       },

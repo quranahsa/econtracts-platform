@@ -11,12 +11,12 @@ export async function GET() {
     const roles = await cached("roles:active", { ttl: 60_000, tables: ["job_roles"] }, async () => {
       const { data, error } = await getServiceSupabase()
         .from("job_roles")
-        .select("id,name")
+        .select("id,name,gender")
         .eq("is_active", true)
         .order("sort_order")
         .order("name");
       if (error) throw new Error(error.message);
-      return (data ?? []) as Array<{ id: string; name: string }>;
+      return (data ?? []) as PublicConfig["roles"];
     });
     const cfg: PublicConfig = {
       org_name: settings.org_name,

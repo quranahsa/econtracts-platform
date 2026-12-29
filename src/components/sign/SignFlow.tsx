@@ -33,6 +33,8 @@ import {
 import type { PublicConfig, PublicTemplate } from "@/lib/types";
 import {
   buildContractVars,
+  GENDER_LABEL,
+  type Gender,
   cn,
   displayPhone,
   formatGregorian,
@@ -64,6 +66,7 @@ interface LookupResult {
     phone?: string;
     email?: string;
     national_address?: string | null;
+    gender?: Gender | null;
     name_complete?: boolean;
     phone_masked: string;
   };
@@ -120,6 +123,7 @@ export default function SignFlow() {
   const [email, setEmail] = useState("");
   const [nationalAddress, setNationalAddress] = useState("");
   const [roleId, setRoleId] = useState("");
+  const [gender, setGender] = useState<Gender | "">("");
   const [lookup, setLookup] = useState<LookupResult | null>(null);
   const [lookingUp, setLookingUp] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -166,10 +170,11 @@ export default function SignFlow() {
   const idComplete = nationalId.length >= 10;
   const iqama = idComplete && isIqama(nationalId);
   const availableRoles = useMemo(() => {
-    const roles = config?.roles ?? [];
+    // العقد الرجالي للرجال والنسائي للنساء، والمشترك للجميع
+    const roles = (config?.roles ?? []).filter((r) => !r.gender || !gender || r.gender === gender);
     if (!idComplete) return roles;
     return roles.filter((r) => (iqama ? isNonSaudiRole(r.name) : !isNonSaudiRole(r.name)));
-  }, [config, idComplete, iqama]);
+  }, [config, idComplete, iqama, gender]);
   useEffect(() => {
     if (roleLocked || !roleId || !config) return;
     if (!availableRoles.some((r) => r.id === roleId)) setRoleId("");
@@ -194,6 +199,7 @@ export default function SignFlow() {
     setPhone(r.employee.phone ?? "");
     setEmail(r.employee.email ?? "");
     setNationalAddress(r.employee.national_address ?? "");
+    setGender(r.employee.gender ?? "");
     if (r.employee.role_id) setRoleId(r.employee.role_id);
     setErrors({});
   };
@@ -249,6 +255,7 @@ export default function SignFlow() {
         setEmail("");
         setNationalAddress("");
         setRoleId("");
+        setGender("");
       }
       setLookup(null);
       setEditing(false);
@@ -271,6 +278,7 @@ export default function SignFlow() {
     if (mErr) e.email = mErr;
     const aErr = validateNationalAddress(normalizeNationalAddress(nationalAddress));
     if (aErr) e.nationalAddress = aErr;
+    if (!gender) e.gender = "يرجى تحديد الجنس";
     if (!roleId) e.roleId = "يرجى اختيار الوظيفة";
     else if (!roleLocked && !availableRoles.some((r) => r.id === roleId))
       e.roleId = iqama ? 'حاملو رقم الإقامة يمكنهم اختيار وظيفة "متطوع غير سعودي" فقط' : "هذه الوظيفة غير متاحة لرقم الهوية المدخل";
@@ -392,6 +400,7 @@ export default function SignFlow() {
         email,
         national_address: normalizeNationalAddress(nationalAddress),
         role_id: roleId,
+        gender,
         token,
         template_version: template.version,
       });
@@ -667,6 +676,35 @@ export default function SignFlow() {
                     }}
                   />
                 </Field>
+
+                {/* المسجل جنسه لدى الإدارة لا يُسأل عنه */}
+                {!lookup?.employee?.gender && (
+                  <Field label="الجنس" required error={errors.gender}>
+                    <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="الجنس">
+                      {(["male", "female"] as const).map((g) => (
+                        <label
+                          key={g}
+                          className={cn(
+                            "flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold",
+                            gender === g ? "border-brand-600 bg-brand-50 text-brand-800" : "border-gray-300 bg-white text-gray-700",
+                          )}
+                        >
+                          <input
+                            type="radio"
+                            name="gender"
+                            className="size-4 accent-brand-600"
+                            checked={gender === g}
+                            onChange={() => {
+                              setGender(g);
+                              setErrors((x) => ({ ...x, gender: "" }));
+                            }}
+                          />
+                          {GENDER_LABEL[g]}
+                        </label>
+                      ))}
+                    </div>
+                  </Field>
+                )}
 
                 <Field
                   label="رقم الجوال"

@@ -3,6 +3,7 @@ import { Pool, types, type PoolClient } from "pg";
 import { SCHEMA_SQL } from "./schema";
 import type { DbResult, Filter, QueryPlan } from "./query";
 import { invalidateTable } from "@/lib/cache";
+import type { Gender } from "@/lib/utils";
 
 // التواريخ تُعاد كنص ISO (مثل Supabase) بدل كائنات Date
 const g = globalThis as unknown as { __ecPool?: Pool; __ecReady?: Promise<void>; __ecMeta?: Promise<Meta>; __ecTypes?: boolean };
@@ -291,16 +292,77 @@ function finish(rows: Record<string, unknown>[], plan: QueryPlan, count: number 
   return { data: rows, error: null, count };
 }
 
-/** ينفّذ خطة استعلام على PostgreSQL ويعيد النتيجة بصيغة supabase-js */
-export async function executePlan(plan: QueryPlan): Promise<DbResult> {
+/** شرط النطاق (رجال/نساء) لكل جدول فيه بيانات أشخاص */
+function scopeCondition(table: string, scope: Gender, params: unknown[]): string | null {
+  if (table === "employees" || table === "employee_status") {
+    params.push(scope);
+    return `"t"."gender" = $${params.length}`;
+  }
+  if (table === "contracts" || table === "edit_requests" || table === "whatsapp_logs") {
+    params.push(scope);
+    return `exists (select 1 from employees as se where se.id = "t"."employee_id" and se.gender = $${params.length})`;
+  }
+  // الوظائف وعقودها: يرى نوعه والمشترك
+  if (table === "job_roles") {
+    params.push(scope);
+    return `("t"."gender" is null or "t"."gender" = $${params.length})`;
+  }
+  if (table === "contract_templates") {
+    params.push(scope);
+    return `exists (select 1 from job_roles as sr where sr.id = "t"."role_id" and (sr.gender is null or sr.gender = $${params.length}))`;
+  }
+  return null;
+}
+
+const OUT_OF_SCOPE = "خارج نطاق صلاحيتك (رجال/نساء)";
+
+/** قيود الكتابة لمن حُدّد نطاقه: لا ينشئ ولا ينقل شيئاً خارج نطاقه، والوظائف المشتركة للقراءة فقط */
+async function scopeWrite(plan: QueryPlan, scope: Gender): Promise<QueryPlan> {
+  const deny = () => new QueryError(OUT_OF_SCOPE, "42501");
+  const { table, action } = plan;
+  const inserting = action === "insert" || action === "upsert";
+  const rows = (Array.isArray(plan.values) ? plan.values : [plan.values ?? {}]) as Record<string, unknown>[];
+  const ownsGender = table === "employees" || table === "job_roles";
+  if (ownsGender && rows.some((r) => (inserting ? r.gender != null : r.gender !== undefined) && r.gender !== scope)) throw deny();
+  if ((table === "job_roles" || table === "contract_templates") && action === "upsert") throw deny();
+  if (table === "contract_templates" && action === "update" && rows.some((r) => r.role_id !== undefined)) throw deny();
+  if ((table === "employees" || table === "contract_templates") && action !== "delete") {
+    const ids = [...new Set(rows.map((r) => r.role_id).filter(Boolean))];
+    if (ids.length) {
+      // الموظف: وظيفة من نطاقه أو مشتركة. القالب: وظيفة من نطاقه فقط
+      const ok = await query<{ n: number }>(
+        `select count(*) as n from job_roles where id = any($1::uuid[]) and (gender = $2 or ($3 and gender is null))`,
+        [ids, scope, table === "employees"],
+      );
+      if (ok[0].n !== ids.length) throw deny();
+    }
+  }
+  if (inserting && ownsGender) return { ...plan, values: rows.map((r) => ({ ...r, gender: scope })) };
+  return plan;
+}
+
+/**
+ * ينفّذ خطة استعلام على PostgreSQL ويعيد النتيجة بصيغة supabase-js.
+ * scope: يقصر القراءة والكتابة على بيانات الرجال أو النساء (لمستخدمي لوحة التحكم محدودي النطاق)
+ */
+export async function executePlan(plan: QueryPlan, scope: Gender | null = null): Promise<DbResult> {
   try {
     const m = await meta();
+    if (scope && plan.action !== "select") plan = await scopeWrite(plan, scope);
     const table = plan.table;
     const cols = tableCols(m, table);
     const params: unknown[] = [];
+    const scopedWhere = () => {
+      const where = whereClause(m, table, "t", plan.filters, params);
+      let cond = scope && scopeCondition(table, scope, params);
+      // تعديل الوظائف وعقودها وحذفها: نوع المستخدم فقط دون المشترك
+      if (cond && plan.action !== "select") cond = cond.replace(/("t"|sr)\."?gender"? is null or /, "");
+      return cond ? `${where ? `${where} and` : " where"} ${cond}` : where;
+    };
+    const scopedEmployees = scope && table === "employees";
 
     if (plan.action === "select") {
-      const where = whereClause(m, table, "t", plan.filters, params);
+      const where = scopedWhere();
       let count: number | null = null;
       if (plan.count) {
         const r = await query<{ n: number }>(`select count(*) as n from ${q(table)} as t${where}`, params);
@@ -345,6 +407,11 @@ export async function executePlan(plan: QueryPlan): Promise<DbResult> {
           (plan.ignoreDuplicates || !upd.length
             ? "do nothing"
             : "do update set " + upd.map((k) => `${q(k)} = excluded.${q(k)}`).join(", "));
+        if (scopedEmployees && !plan.ignoreDuplicates && upd.length) {
+          // رقم هوية موجود خارج النطاق (أو لم يُحدَّد جنسه): لا يُمس
+          params.push(scope);
+          mutation += ` where "employees"."gender" = $${params.length}`;
+        }
       }
     } else if (plan.action === "update") {
       const vals = plan.values as Record<string, unknown>;
@@ -359,10 +426,10 @@ export async function executePlan(plan: QueryPlan): Promise<DbResult> {
         .join(", ");
       // تحديث بدون شروط ممنوع لتجنّب تعديل كل الصفوف بالخطأ
       if (!plan.filters.length) throw new QueryError("UPDATE requires a WHERE clause", "21000");
-      mutation = `update ${q(table)} as t set ${set}${whereClause(m, table, "t", plan.filters, params)}`;
+      mutation = `update ${q(table)} as t set ${set}${scopedWhere()}`;
     } else {
       if (!plan.filters.length) throw new QueryError("DELETE requires a WHERE clause", "21000");
-      mutation = `delete from ${q(table)} as t${whereClause(m, table, "t", plan.filters, params)}`;
+      mutation = `delete from ${q(table)} as t${scopedWhere()}`;
     }
 
     if (!plan.returning) {

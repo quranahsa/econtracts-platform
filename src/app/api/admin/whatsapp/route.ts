@@ -1,5 +1,5 @@
 import { baseUrl, errorJson, isUuid, json, loadSettings } from "@/lib/server-data";
-import { getServiceSupabase, requireAdmin } from "@/lib/supabase/server";
+import { employeeInScope, getServiceSupabase, requireAdmin } from "@/lib/supabase/server";
 import { BUCKET_SIGNED } from "@/lib/types";
 import { COMPLETE_PROFILE_MESSAGE, fillVariables, missingFields, normalizePhone, waMeLink } from "@/lib/utils";
 import { messageVars, sanadDeliveryStatus, sendWhatsApp } from "@/lib/whatsapp";
@@ -46,6 +46,7 @@ export async function POST(req: Request) {
     }
 
     if (!isUuid(b.employee_id)) return errorJson("الموظف غير محدد");
+    if (!(await employeeInScope(b.employee_id))) return errorJson("ليس لديك صلاحية لبيانات هذا الموظف", 403);
     const { data: emp } = await sb
       .from("employees")
       .select("*, job_roles(name)")

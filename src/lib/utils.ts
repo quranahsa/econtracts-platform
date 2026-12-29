@@ -249,6 +249,32 @@ export function cn(...classes: Array<string | false | null | undefined>): string
   return classes.filter(Boolean).join(" ");
 }
 
+export type Gender = "male" | "female";
+export const GENDER_LABEL: Record<Gender, string> = { male: "ذكر", female: "أنثى" };
+
+/** نوع العقد على الوظيفة (null: يصلح للرجال والنساء) */
+export const CONTRACT_TYPES: Array<{ value: Gender | null; label: string }> = [
+  { value: null, label: "مشترك" },
+  { value: "male", label: "رجالي" },
+  { value: "female", label: "نسائي" },
+];
+
+export function contractTypeLabel(g: Gender | null | undefined): string {
+  return CONTRACT_TYPES.find((t) => t.value === (g ?? null))!.label;
+}
+
+export function isGender(v: unknown): v is Gender {
+  return v === "male" || v === "female";
+}
+
+/** قراءة خانة الجنس من ملف Excel. تُرجع null إن كانت فارغة أو غير مفهومة */
+export function parseGender(input: string): Gender | null {
+  const t = input.trim().toLowerCase().replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/^ال/, "");
+  if (["ذكر", "رجل", "رجال", "ذكور", "male", "m"].includes(t)) return "male";
+  if (["انثي", "امراة", "نساء", "اناث", "female", "f"].includes(t)) return "female";
+  return null;
+}
+
 /** البيانات الناقصة في ملف الموظف (لا تمنع الحفظ، وتُعرض كتنبيه) */
 export function missingFields(e: {
   full_name?: string | null;

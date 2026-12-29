@@ -30,6 +30,7 @@ export interface RoleWithTemplate {
   folder_name: string;
   slug: string;
   is_active: boolean;
+  gender: "male" | "female" | null;
   contract_templates: ContractTemplate | null;
 }
 
@@ -41,7 +42,7 @@ export function loadRoleWithTemplate(roleId: string): Promise<RoleWithTemplate |
   return cached(`role-template:${roleId}`, { ttl: 30_000, tables: ["job_roles", "contract_templates"] }, async () => {
     const { data, error } = await getServiceSupabase()
       .from("job_roles")
-      .select("id,name,folder_name,slug,is_active,contract_templates(*)")
+      .select("id,name,folder_name,slug,is_active,gender,contract_templates(*)")
       .eq("id", roleId)
       .maybeSingle();
     if (error) throw new Error(error.message);

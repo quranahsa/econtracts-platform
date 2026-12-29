@@ -15,6 +15,8 @@ alter table public.admins add column if not exists permissions text[] not null d
 alter table public.admins add column if not exists full_name text;
 alter table public.admins add column if not exists is_active boolean not null default true;
 alter table public.admins add column if not exists last_login_at timestamptz;
+-- نطاق المستخدم: male (الرجال فقط) أو female (النساء فقط) أو null (الجميع)
+alter table public.admins add column if not exists gender_scope text check (gender_scope in ('male', 'female'));
 
 -- تخزين الملفات داخل قاعدة البيانات (يُستخدم فقط إذا لم يُضبط تخزين S3)
 create table if not exists public.storage_objects (
@@ -49,6 +51,9 @@ create table if not exists public.job_roles (
   created_at  timestamptz not null default now(),
   constraint job_roles_slug_chk check (slug ~ '^[a-z0-9-]+$')
 );
+
+-- نوع العقد: male رجالي، female نسائي، null مشترك
+alter table public.job_roles add column if not exists gender text check (gender in ('male', 'female'));
 
 -- ---------------------------------------------------------------------
 -- 3) قوالب العقود (قالب واحد لكل وظيفة)
@@ -92,6 +97,9 @@ create table if not exists public.employees (
   updated_at       timestamptz not null default now(),
   constraint employees_nid_chk check (national_id ~ '^[0-9]{6,15}$')
 );
+-- الجنس: يحدد من يرى بيانات الموظف من مستخدمي لوحة التحكم (null: لم يُحدَّد بعد)
+alter table public.employees add column if not exists gender text check (gender in ('male', 'female'));
+create index if not exists employees_gender_idx on public.employees(gender);
 create index if not exists employees_role_idx on public.employees(role_id);
 create index if not exists employees_name_idx on public.employees using btree (full_name);
 
@@ -231,7 +239,8 @@ select
   (c.id is not null) as is_signed,
   e.email,
   e.national_address,
-  c.approval_status
+  c.approval_status,
+  e.gender
 from public.employees e
 left join public.job_roles r on r.id = e.role_id
 left join public.app_settings s on s.id = 1
@@ -257,6 +266,35 @@ create trigger trg_employees_touch before update on public.employees
 drop trigger if exists trg_templates_touch on public.contract_templates;
 create trigger trg_templates_touch before update on public.contract_templates
   for each row execute function public.touch_updated_at();
+
+-- نوع العقد (رجالي/نسائي) على الوظيفة يحدد جنس موظفيها تلقائياً؛ والوظيفة المشتركة (null) لا تغيّر المسجَّل
+create or replace function public.employee_gender_from_role()
+returns trigger language plpgsql as $$
+declare g text;
+begin
+  if new.role_id is not null then
+    select gender into g from public.job_roles where id = new.role_id;
+    if g is not null then new.gender = g; end if;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists trg_employees_gender on public.employees;
+create trigger trg_employees_gender before insert or update of role_id, gender on public.employees
+  for each row execute function public.employee_gender_from_role();
+
+create or replace function public.role_gender_to_employees()
+returns trigger language plpgsql as $$
+begin
+  if new.gender is not null and new.gender is distinct from old.gender then
+    update public.employees set gender = new.gender where role_id = new.id and gender is distinct from new.gender;
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists trg_roles_gender on public.job_roles;
+create trigger trg_roles_gender after update of gender on public.job_roles
+  for each row execute function public.role_gender_to_employees();
 
 drop trigger if exists trg_settings_touch on public.app_settings;
 create trigger trg_settings_touch before update on public.app_settings

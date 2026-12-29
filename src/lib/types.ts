@@ -1,3 +1,5 @@
+import type { Gender } from "./utils";
+
 export type Margins = { top: number; right: number; bottom: number; left: number };
 export type SignatureBox = { x: number; y: number; w: number; h: number };
 
@@ -8,6 +10,8 @@ export interface JobRole {
   slug: string;
   sort_order: number;
   is_active: boolean;
+  /** نوع العقد: رجالي أو نسائي، أو null للمشترك */
+  gender?: Gender | null;
   created_at?: string;
 }
 
@@ -149,7 +153,7 @@ export interface PublicConfig {
   logo_url: string | null;
   contact_men: string | null;
   contact_women: string | null;
-  roles: Array<Pick<JobRole, "id" | "name">>;
+  roles: Array<Pick<JobRole, "id" | "name" | "gender">>;
 }
 
 /** موقّع الجمعية (الطرف الأول) */

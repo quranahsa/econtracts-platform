@@ -23,13 +23,17 @@ import { requestCompletion, sendEditLink } from "@/lib/admin-actions";
 import { BUCKET_SIGNED, CONTRACT_FILE_COLUMNS, contractFiles, type JobRole } from "@/lib/types";
 import {
   cn,
+  contractTypeLabel,
   displayPhone,
+  GENDER_LABEL,
+  type Gender,
   missingFields,
   normalizeEmail,
   normalizeName,
   normalizeNationalAddress,
   normalizeNationalId,
   normalizePhone,
+  parseGender,
   slugify,
   validateEmail,
   validateFullName,
@@ -48,6 +52,7 @@ interface Employee {
   role_id: string | null;
   source: string;
   invite_token: string;
+  gender?: Gender | null;
 }
 
 interface ParsedRow {
@@ -59,6 +64,7 @@ interface ParsedRow {
   national_address: string;
   role: string;
   role_id: string | null;
+  gender: Gender | null;
   /** أخطاء تمنع استيراد الصف (رقم الهوية فقط) */
   errors: string[];
   /** بيانات ناقصة: يُستورد الصف ويُطلب إكمالها لاحقاً */
@@ -73,6 +79,7 @@ const ALIASES = {
   email: ["البريد الإلكتروني", "البريد الالكتروني", "البريد", "الإيميل", "الايميل", "ايميل", "email", "e-mail", "mail"],
   role: ["الوظيفة", "المسمى الوظيفي", "المسمى", "role", "job", "position"],
   address: ["العنوان الوطني المختصر", "العنوان المختصر", "العنوان الوطني", "national address", "short address", "address"],
+  gender: ["الجنس", "النوع", "gender", "sex"],
 };
 
 const normHeader = (s: unknown) =>
@@ -85,11 +92,12 @@ const normRole = (s: string) => normHeader(s).replace(/ة$/, "ه");
 
 function detectColumns(header: unknown[]): Record<keyof typeof ALIASES, number> | null {
   const h = header.map(normHeader);
-  const find = (aliases: string[]) => {
+  const find = (aliases: string[], exact = false) => {
     for (const a of aliases.map(normHeader)) {
       const i = h.findIndex((x) => x === a);
       if (i >= 0) return i;
     }
+    if (exact) return -1;
     for (const a of aliases.map(normHeader)) {
       if (a.length < 3) continue;
       const i = h.findIndex((x) => x.includes(a));
@@ -97,12 +105,13 @@ function detectColumns(header: unknown[]): Record<keyof typeof ALIASES, number> 
     }
     return -1;
   };
-  const cols = { name: find(ALIASES.name), nid: find(ALIASES.nid), phone: find(ALIASES.phone), email: find(ALIASES.email), role: find(ALIASES.role), address: find(ALIASES.address) };
+  const cols = { name: find(ALIASES.name), nid: find(ALIASES.nid), phone: find(ALIASES.phone), email: find(ALIASES.email), role: find(ALIASES.role), address: find(ALIASES.address), gender: find(ALIASES.gender, true) }; // مطابقة تامة حتى لا يُقرأ عمود «الجنسية»
   return cols.name >= 0 && cols.nid >= 0 ? cols : null;
 }
 
 export default function EmployeesPage() {
-  const { supabase, settings, can } = useAdmin();
+  const { supabase, settings, can, access } = useAdmin();
+  const scope = access.gender_scope;
   const cc = settings.default_country_code;
   const [roles, setRoles] = useState<JobRole[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -112,7 +121,10 @@ export default function EmployeesPage() {
   const [createRoles, setCreateRoles] = useState(true);
   const [hasEmailCol, setHasEmailCol] = useState(false);
   const [hasAddressCol, setHasAddressCol] = useState(false);
+  const [hasGenderCol, setHasGenderCol] = useState(false);
   const [importing, setImporting] = useState<string | null>(null);
+  /** جنس الموظف كما يحدده نوع عقد وظيفته (إن كان رجالياً أو نسائياً) */
+  const roleGender = (id?: string | null) => roles.find((r) => r.id === id)?.gender ?? null;
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<Partial<Employee> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -123,12 +135,16 @@ export default function EmployeesPage() {
   const [totalAll, setTotalAll] = useState(0);
   const [incompleteCount, setIncompleteCount] = useState(0);
   const [onlyIncomplete, setOnlyIncomplete] = useState(false);
+  const [roleFilter, setRoleFilter] = useState("");
+  const [noGender, setNoGender] = useState(false);
+  const [noGenderCount, setNoGenderCount] = useState(0);
+  const [settingGender, setSettingGender] = useState(false);
   const [qDebounced, setQDebounced] = useState("");
   useEffect(() => {
     const t = setTimeout(() => setQDebounced(q), 350);
     return () => clearTimeout(t);
   }, [q]);
-  useEffect(() => setPage(1), [qDebounced, onlyIncomplete]);
+  useEffect(() => setPage(1), [qDebounced, onlyIncomplete, roleFilter, noGender]);
 
   useEffect(() => {
     void supabase
@@ -140,7 +156,7 @@ export default function EmployeesPage() {
 
   const load = useCallback(async () => {
     try {
-      const qs = new URLSearchParams({ page: String(page), q: qDebounced, incomplete: onlyIncomplete ? "1" : "0" });
+      const qs = new URLSearchParams({ page: String(page), q: qDebounced, incomplete: onlyIncomplete ? "1" : "0", role: roleFilter, no_gender: noGender ? "1" : "0" });
       const r = await fetch(`/api/admin/employees?${qs}`, { credentials: "same-origin", cache: "no-store" });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
@@ -148,12 +164,14 @@ export default function EmployeesPage() {
       setTotal(j.total);
       setTotalAll(j.total_all);
       setIncompleteCount(j.incomplete);
+      setNoGenderCount(j.no_gender);
+      if (!j.no_gender) setNoGender(false);
     } catch (err) {
       toast("تعذر تحميل الموظفين: " + (err as Error).message, "error");
     } finally {
       setLoading(false);
     }
-  }, [page, qDebounced, onlyIncomplete]);
+  }, [page, qDebounced, onlyIncomplete, roleFilter, noGender]);
 
   // بيانات الموظفين الموجودين مسبقاً لأرقام الهوية في ملف الاستيراد فقط (بدل تحميل القائمة كاملة)
   const [existingByNid, setExistingByNid] = useState<Map<string, Employee>>(new Map());
@@ -166,7 +184,7 @@ export default function EmployeesPage() {
       for (let i = 0; i < nids.length; i += 500) {
         const { data } = await supabase
           .from("employees")
-          .select("id,full_name,national_id,phone,email,national_address,role_id,source,invite_token")
+          .select("id,full_name,national_id,phone,email,national_address,role_id,source,invite_token,gender")
           .in("national_id", nids.slice(i, i + 500));
         ((data as Employee[]) ?? []).forEach((e) => map.set(e.national_id, e));
       }
@@ -187,10 +205,10 @@ export default function EmployeesPage() {
   const downloadTemplate = async () => {
     const XLSX = await import("xlsx");
     const ws = XLSX.utils.aoa_to_sheet([
-      ["الاسم", "رقم الهوية", "رقم الجوال", "البريد الإلكتروني", "الوظيفة", "العنوان الوطني المختصر"],
-      ["أحمد محمد عبدالله العلي", "1012345672", "0501234567", "ahmad@example.com", roles[0]?.name ?? "معلم", "RRRD2929"],
+      ["الاسم", "رقم الهوية", "رقم الجوال", "البريد الإلكتروني", "الوظيفة", "العنوان الوطني المختصر", "الجنس"],
+      ["أحمد محمد عبدالله العلي", "1012345672", "0501234567", "ahmad@example.com", roles[0]?.name ?? "معلم", "RRRD2929", scope ? GENDER_LABEL[scope] : "ذكر"],
     ]);
-    ws["!cols"] = [{ wch: 30 }, { wch: 15 }, { wch: 15 }, { wch: 26 }, { wch: 15 }, { wch: 22 }];
+    ws["!cols"] = [{ wch: 30 }, { wch: 15 }, { wch: 15 }, { wch: 26 }, { wch: 15 }, { wch: 22 }, { wch: 10 }];
     const wb = XLSX.utils.book_new();
     wb.Workbook = { Views: [{ RTL: true }] };
     XLSX.utils.book_append_sheet(wb, ws, "الموظفون");
@@ -208,7 +226,7 @@ export default function EmployeesPage() {
       let cols = headerIdx >= 0 ? detectColumns(raw[headerIdx] as unknown[])! : null;
       if (!cols) {
         // بدون صف عناوين: الترتيب الافتراضي (الاسم، الهوية، الجوال، الوظيفة)
-        cols = { name: 0, nid: 1, phone: 2, email: -1, role: 3, address: -1 };
+        cols = { name: 0, nid: 1, phone: 2, email: -1, role: 3, address: -1, gender: -1 };
         headerIdx = -1;
       }
       const roleMap = new Map(roles.map((r) => [normRole(r.name), r]));
@@ -242,6 +260,10 @@ export default function EmployeesPage() {
         const addressOk = national_address && !validateNationalAddress(national_address);
         if (!national_address) warnings.push("العنوان الوطني ناقص");
         else if (!addressOk) warnings.push("العنوان الوطني غير صحيح (لن يُحفظ)");
+        const genderText = get(cols!.gender);
+        const gender = parseGender(genderText);
+        if (genderText && !gender) warnings.push("الجنس غير مفهوم (اكتب ذكر أو أنثى)");
+        if (scope && gender && gender !== scope) errors.push("خارج نطاق صلاحيتك");
         const match = role ? roleMap.get(normRole(role)) : undefined;
         const newRole = Boolean(role && !match);
         if (!role) warnings.push("الوظيفة ناقصة");
@@ -254,6 +276,7 @@ export default function EmployeesPage() {
           national_address: addressOk ? national_address : "",
           role,
           role_id: match?.id ?? null,
+          gender,
           errors,
           warnings,
           newRole,
@@ -261,6 +284,7 @@ export default function EmployeesPage() {
       });
       setHasEmailCol(cols.email >= 0);
       setHasAddressCol(cols.address >= 0);
+      setHasGenderCol(cols.gender >= 0);
       setParsed(rows);
       if (!rows.length) toast("لم يتم العثور على بيانات في الملف", "error");
     } catch (e) {
@@ -323,18 +347,25 @@ export default function EmployeesPage() {
             phone: r.phone || old?.phone || null,
             email: r.email || old?.email || null,
             ...(hasAddressCol ? { national_address: r.national_address || old?.national_address || null } : {}),
+            ...(hasGenderCol ? { gender: r.gender || old?.gender || scope || null } : {}),
             role_id: (r.role && roleIdByName.get(normRole(r.role))) || old?.role_id || null,
             source: old?.source ?? "import",
           };
         });
+      let saved = 0;
       for (let i = 0; i < valid.length; i += 500) {
         setImporting(`جارٍ الاستيراد ${Math.min(i + 500, valid.length)} / ${valid.length}…`);
-        const { error } = await supabase
+        const { data, error } = await supabase
           .from("employees")
-          .upsert(valid.slice(i, i + 500), { onConflict: "national_id" });
+          .upsert(valid.slice(i, i + 500), { onConflict: "national_id" })
+          .select("id");
         if (error) throw error;
+        saved += data?.length ?? 0;
       }
-      toast(`تم استيراد ${valid.length} موظف بنجاح`);
+      // لمن حُدّد نطاقه: أرقام الهوية المسجلة خارج نطاقه يتخطاها الخادم
+      const skipped = valid.length - saved;
+      if (skipped > 0) toast(`تم استيراد ${saved} موظف، وتُخطّي ${skipped} لأنهم مسجلون خارج نطاق صلاحيتك`, "info");
+      else toast(`تم استيراد ${saved} موظف بنجاح`);
       setParsed(null);
       await load();
     } catch (e) {
@@ -376,6 +407,7 @@ export default function EmployeesPage() {
       // يُرسل فقط إن وُجدت قيمة (حتى لا يفشل الحفظ قبل تطبيق 006)
       ...(national_address || editing.national_address != null ? { national_address: national_address || null } : {}),
       role_id: editing.role_id || null,
+      gender: scope ?? roleGender(editing.role_id) ?? editing.gender ?? null,
     };
     const missing = missingFields(payload);
     if (
@@ -427,6 +459,39 @@ export default function EmployeesPage() {
       toast(r?.channel === "api" ? "تم إرسال رابط التعديل عبر واتساب" : "تم فتح واتساب لإرسال رابط التعديل");
     } catch (err) {
       toast((err as Error).message, "error");
+    }
+  };
+
+  /** تحديد الجنس لمن لم يُحدَّد: موظف واحد، أو كل نتائج البحث الحالية */
+  const assignGender = async (gender: Gender, e?: Employee) => {
+    if (!e) {
+      const ok = await confirmDialog({
+        title: "تحديد الجنس للجميع",
+        message: (
+          <>
+            سيُسجَّل <b>{total}</b> موظف في النتائج الحالية (كل الصفحات) بأنهم: <b>{GENDER_LABEL[gender]}</b>.
+          </>
+        ),
+        confirmText: "نعم، سجّلهم",
+      });
+      if (!ok) return;
+    }
+    setSettingGender(true);
+    try {
+      const r = await fetch("/api/admin/employees", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(e ? { id: e.id, gender } : { q: qDebounced, role: roleFilter, gender }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      if (!e) toast(`تم تحديد الجنس لعدد ${j.updated} موظف`);
+      setPage(1);
+      await load();
+    } catch (err) {
+      toast((err as Error).message, "error");
+    } finally {
+      setSettingGender(false);
     }
   };
 
@@ -488,7 +553,7 @@ export default function EmployeesPage() {
           <div>
             <h2 className="font-bold text-gray-900">رفع ملف إكسل (Excel/CSV)</h2>
             <p className="mt-1 text-sm text-gray-500">
-              الأعمدة: <b>الاسم الثلاثي</b>، <b>رقم الهوية</b>، <b>رقم الجوال</b>، <b>البريد الإلكتروني</b>، <b>الوظيفة</b>، <b>العنوان الوطني المختصر</b>. رقم الهوية فقط إلزامي، والبيانات الناقصة تُستورد وتظهر بعلامة لإكمالها. الموظفون الموجودون مسبقاً تُحدَّث بياناتهم دون مسح ما هو محفوظ.
+              الأعمدة: <b>الاسم الثلاثي</b>، <b>رقم الهوية</b>، <b>رقم الجوال</b>، <b>البريد الإلكتروني</b>، <b>الوظيفة</b>، <b>العنوان الوطني المختصر</b>، <b>الجنس</b> (ذكر أو أنثى). رقم الهوية فقط إلزامي، والبيانات الناقصة تُستورد وتظهر بعلامة لإكمالها. الموظفون الموجودون مسبقاً تُحدَّث بياناتهم دون مسح ما هو محفوظ.
             </p>
           </div>
           <button className="btn-outline" onClick={downloadTemplate}>
@@ -631,11 +696,48 @@ export default function EmployeesPage() {
               </button>
             )}
           </div>
-          <div className="relative w-full sm:w-72">
+          {!scope && noGenderCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setNoGender((v) => !v);
+                setOnlyIncomplete(false);
+              }}
+              className={cn("badge cursor-pointer", noGender ? "bg-sky-600 text-white" : "bg-sky-50 text-sky-800 hover:bg-sky-100")}
+            >
+              <CircleAlert className="size-3.5" /> {noGenderCount} لم يُحدَّد جنسهم
+            </button>
+          )}
+          <select className="input w-full sm:mr-auto sm:w-40" aria-label="الوظيفة" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
+            <option value="">كل الوظائف</option>
+            {roles.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+          <div className="relative w-full sm:w-64">
             <Search className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" />
             <input className="input pr-9" placeholder="بحث بالاسم أو الهوية" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         </div>
+        {noGender && !scope && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-sky-100 bg-sky-50 p-3 text-sm text-sky-900">
+            <p className="min-w-60 flex-1 leading-6">
+              لا يظهر هؤلاء لمن صلاحيته الرجال فقط أو النساء فقط. الأسهل أن تحدد نوع العقد (رجالي أو نسائي) في «الوظائف والعقود» فيُسجَّل موظفو الوظيفة تلقائياً. وللعقد المشترك حدّد الجنس هنا لكل موظف أو لكل النتائج دفعة واحدة.
+            </p>
+            {can("employees.edit") && total > 0 && !settingGender && q === qDebounced && !loading && (
+              <>
+                <button className="btn-outline bg-white px-3 py-1.5 text-xs" onClick={() => void assignGender("male")}>
+                  الكل ذكور ({total})
+                </button>
+                <button className="btn-outline bg-white px-3 py-1.5 text-xs" onClick={() => void assignGender("female")}>
+                  الكل إناث ({total})
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {loading ? (
           <div className="flex justify-center p-8">
             <Loader2 className="size-5 animate-spin text-gray-400" />
@@ -673,11 +775,22 @@ export default function EmployeesPage() {
                       </>
                     )}
                     {roleById.get(e.role_id ?? "")?.name ?? "بدون وظيفة"}
+                    {e.gender && !scope && <> · {GENDER_LABEL[e.gender]}</>}
                     {e.source === "self" && <span className="mr-1 text-amber-600">(سجّل ذاتياً)</span>}
                   </p>
                   {missing.length > 0 && <p className="mt-0.5 text-xs font-medium text-amber-700">ناقص: {missing.join("، ")}</p>}
                 </div>
                 <div className="flex shrink-0 gap-1">
+                  {!e.gender && noGender && can("employees.edit") && (
+                    <>
+                      <button className="btn-outline px-2.5 py-1 text-xs" disabled={settingGender} onClick={() => void assignGender("male", e)}>
+                        ذكر
+                      </button>
+                      <button className="btn-outline px-2.5 py-1 text-xs" disabled={settingGender} onClick={() => void assignGender("female", e)}>
+                        أنثى
+                      </button>
+                    </>
+                  )}
                   {missing.length > 0 && can("messages.send") && (
                     <button
                       className="btn-ghost p-2 text-[#128C7E] disabled:opacity-30"
@@ -767,6 +880,17 @@ export default function EmployeesPage() {
                 ))}
               </select>
             </div>
+            {!scope && (
+              <div>
+                <label className="label" htmlFor="emp-gender">الجنس</label>
+                <select id="emp-gender" className="input" value={roleGender(editing.role_id) ?? editing.gender ?? ""} disabled={Boolean(roleGender(editing.role_id))} onChange={(e) => setEditing({ ...editing, gender: (e.target.value || null) as Gender | null })}>
+                  <option value="">لم يُحدَّد</option>
+                  <option value="male">ذكر</option>
+                  <option value="female">أنثى</option>
+                </select>
+                {roleGender(editing.role_id) && <p className="mt-1 text-xs text-gray-500">يحدده نوع عقد الوظيفة ({contractTypeLabel(roleGender(editing.role_id))}).</p>}
+              </div>
+            )}
           </div>
           <div className="mt-5 flex gap-2">
             <button className="btn-primary flex-1" onClick={saveEmployee}>

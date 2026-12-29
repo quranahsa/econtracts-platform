@@ -1,6 +1,7 @@
 import { query } from "@/lib/db/sql";
 import { enqueueMany } from "@/lib/jobs";
-import { requireAdmin } from "@/lib/supabase/server";
+import { hasPermission } from "@/lib/auth/permissions";
+import { currentAccess } from "@/lib/supabase/server";
 import { baseUrl, errorJson, json, loadSettings } from "@/lib/server-data";
 import { trackingWhere } from "@/lib/tracking";
 
@@ -9,13 +10,14 @@ import { trackingWhere } from "@/lib/tracking";
  * تُضاف المهام إلى الطابور وتُرسل في الخلفية بمعدل رسالة كل ثانية مع إعادة المحاولة عند الفشل.
  */
 export async function POST(req: Request) {
-  if (!(await requireAdmin("messages.send"))) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
+  const access = await currentAccess();
+  if (!access || !hasPermission(access, "messages.send")) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   try {
     const b = (await req.json().catch(() => ({}))) as { q?: string; role?: string; status?: string };
     const settings = await loadSettings();
     if (!settings.whatsapp_enabled || !settings.whatsapp_endpoint) return errorJson("بوابة واتساب غير مفعلة");
     const params: unknown[] = [];
-    const where = trackingWhere({ q: b.q, role: b.role, status: b.status }, params);
+    const where = trackingWhere({ q: b.q, role: b.role, status: b.status, scope: access.gender_scope }, params);
     // نفس فلتر الصفحة، مع قصر التذكير دائماً على من لم يوقّع وله رقم جوال
     const rows = await query<{ id: string }>(
       `select id from employee_status${where ? `${where} and` : " where"} not is_signed and phone is not null order by full_name limit 20000`,

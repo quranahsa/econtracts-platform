@@ -6,6 +6,7 @@ import { BUCKET_SIGNED } from "@/lib/types";
 import { directPutUrl } from "@/lib/storage/server";
 import {
   contractFileName,
+  isGender,
   isIqama,
   isNonSaudiRole,
   normalizeEmail,
@@ -27,6 +28,7 @@ interface PrepareBody {
   email?: string;
   national_address?: string;
   role_id?: string;
+  gender?: string;
   token?: string;
   template_version?: string;
 }
@@ -62,9 +64,13 @@ export async function POST(req: Request) {
     // --- الموظف ---
     let { data: emp } = await sb
       .from("employees")
-      .select("id,full_name,national_id,phone,role_id,invite_token,source")
+      .select("id,full_name,national_id,phone,role_id,invite_token,source,gender")
       .eq("national_id", nationalId)
       .maybeSingle();
+
+    // الجنس المسجل لدى الإدارة لا يغيّره الموظف، ويُطلب ممن لم يُسجَّل له
+    const gender = emp?.gender ?? b.gender;
+    if (!isGender(gender)) return errorJson("يرجى تحديد الجنس (ذكر أو أنثى). إن لم تظهر لك الخانة فحدّث الصفحة");
 
     // عقود الموظف الموقّعة في استعلام واحد (بدل استعلامين منفصلين)
     let needsApproval = !emp;
@@ -96,6 +102,9 @@ export async function POST(req: Request) {
 
     const role = await loadRoleWithTemplate(roleId);
     if (!role || !role.is_active) return errorJson("الوظيفة غير متاحة");
+    if (role.gender && role.gender !== gender) {
+      return errorJson(role.gender === "male" ? "عقد هذه الوظيفة رجالي" : "عقد هذه الوظيفة نسائي");
+    }
     // رقم الإقامة (لا يبدأ بـ 1) لا يختار إلا وظيفة "متطوع غير سعودي"، ما لم تحددها الإدارة مسبقاً
     const roleChosenByEmployee = !emp?.role_id;
     if (roleChosenByEmployee && isIqama(nationalId) && !isNonSaudiRole(role.name)) {
@@ -114,14 +123,14 @@ export async function POST(req: Request) {
     if (!emp) {
       const { data: created, error } = await sb
         .from("employees")
-        .insert({ full_name: fullName, national_id: nationalId, phone, email, national_address: nationalAddress, role_id: role.id, source: "self" })
-        .select("id,full_name,national_id,phone,role_id,invite_token,source")
+        .insert({ full_name: fullName, national_id: nationalId, phone, email, national_address: nationalAddress, role_id: role.id, gender, source: "self" })
+        .select("id,full_name,national_id,phone,role_id,invite_token,source,gender")
         .single();
       if (error || !created) return errorJson("تعذر تسجيل بيانات الموظف: " + (error?.message ?? ""), 500);
       emp = created;
     } else {
       // حفظ ما عدّله الموظف من بياناته (الاسم، الجوال، البريد) والوظيفة إن لم تكن محددة
-      const patch: Record<string, string> = { email, phone, full_name: fullName, national_address: nationalAddress };
+      const patch: Record<string, string> = { email, phone, full_name: fullName, national_address: nationalAddress, gender };
       if (!emp.role_id) patch.role_id = role.id;
       const { error: upErr } = await sb.from("employees").update(patch).eq("id", emp.id);
       if (upErr) return errorJson("تعذر تحديث بيانات الموظف: " + upErr.message, 500);

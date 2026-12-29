@@ -5,8 +5,8 @@ import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
 import Modal from "@/components/admin/Modal";
 import { confirmDialog } from "@/components/admin/confirm";
 import { toast } from "@/components/admin/toast";
-import { ALL_PERMISSIONS, normalizePermissions, PERMISSION_GROUPS, REQUIRES, type Permission } from "@/lib/auth/permissions";
-import { cn, formatDateTime } from "@/lib/utils";
+import { ALL_PERMISSIONS, normalizePermissions, PERMISSION_GROUPS, permissionsForScope, REQUIRES, type Permission } from "@/lib/auth/permissions";
+import { cn, formatDateTime, type Gender } from "@/lib/utils";
 
 interface UserRow {
   id: string;
@@ -14,6 +14,7 @@ interface UserRow {
   full_name: string | null;
   is_super: boolean;
   permissions: Permission[];
+  gender_scope: Gender | null;
   is_active: boolean;
   last_login_at: string | null;
 }
@@ -25,9 +26,16 @@ interface Draft {
   password: string;
   is_super: boolean;
   permissions: Permission[];
+  gender_scope: Gender | null;
 }
 
-const EMPTY: Draft = { email: "", full_name: "", password: "", is_super: false, permissions: [] };
+const SCOPES: Array<{ value: Gender | null; label: string }> = [
+  { value: null, label: "الرجال والنساء" },
+  { value: "male", label: "الرجال فقط" },
+  { value: "female", label: "النساء فقط" },
+];
+
+const EMPTY: Draft = { email: "", full_name: "", password: "", is_super: false, permissions: [], gender_scope: null };
 
 async function api(method: string, body?: unknown, qs = "") {
   const r = await fetch("/api/admin/admins" + qs, {
@@ -69,9 +77,9 @@ export default function UsersPage() {
     if (!draft.is_super && !draft.permissions.length) return toast("اختر صلاحية واحدة على الأقل", "error");
     setBusy(true);
     try {
-      const { id, email, full_name, password, is_super, permissions } = draft;
-      if (id) await api("PATCH", { id, full_name, is_super, permissions, ...(password ? { password } : {}) });
-      else await api("POST", { email, full_name, password, is_super, permissions });
+      const { id, email, full_name, password, is_super, permissions, gender_scope } = draft;
+      if (id) await api("PATCH", { id, full_name, is_super, permissions, gender_scope, ...(password ? { password } : {}) });
+      else await api("POST", { email, full_name, password, is_super, permissions, gender_scope });
       toast(id ? "تم حفظ المستخدم" : "تمت إضافة المستخدم");
       setDraft(null);
       await load();
@@ -149,14 +157,17 @@ export default function UsersPage() {
                   <ShieldCheck className="size-3.5" /> كامل الصلاحيات
                 </span>
               ) : (
-                <span className="badge bg-gold-100 text-gold-700">
-                  {u.permissions.length} من {ALL_PERMISSIONS.length} صلاحية
+                <span className="flex flex-wrap gap-1">
+                  {u.gender_scope && <span className="badge bg-sky-50 text-sky-800">{SCOPES.find((s) => s.value === u.gender_scope)!.label}</span>}
+                  <span className="badge bg-gold-100 text-gold-700">
+                    {u.permissions.length} من {ALL_PERMISSIONS.length} صلاحية
+                  </span>
                 </span>
               )}
               <div className="flex gap-1">
                 <button
                   className="btn-outline px-3 py-1.5 text-xs"
-                  onClick={() => setDraft({ id: u.id, email: u.email, full_name: u.full_name ?? "", password: "", is_super: u.is_super, permissions: normalizePermissions(u.permissions) })}
+                  onClick={() => setDraft({ id: u.id, email: u.email, full_name: u.full_name ?? "", password: "", is_super: u.is_super, permissions: normalizePermissions(u.permissions), gender_scope: u.gender_scope })}
                 >
                   <Pencil className="size-3.5" /> تعديل
                 </button>
@@ -199,7 +210,9 @@ export default function UsersPage() {
               <PermissionPicker
                 isSuper={draft.is_super}
                 value={draft.permissions}
+                scope={draft.gender_scope}
                 onChange={(is_super, permissions) => setDraft({ ...draft, is_super, permissions })}
+                onScope={(gender_scope) => setDraft({ ...draft, gender_scope, permissions: permissionsForScope(draft.permissions, gender_scope) })}
               />
             )}
             <div className="flex gap-2">
@@ -220,14 +233,19 @@ export default function UsersPage() {
 function PermissionPicker({
   isSuper,
   value,
+  scope,
   onChange,
+  onScope,
 }: {
   isSuper: boolean;
   value: Permission[];
+  scope: Gender | null;
+  onScope: (scope: Gender | null) => void;
   onChange: (isSuper: boolean, permissions: Permission[]) => void;
 }) {
+  const available = permissionsForScope(ALL_PERMISSIONS, scope);
   const toggle = (keys: Permission[], on: boolean) => {
-    if (on) return onChange(false, normalizePermissions([...value, ...keys]));
+    if (on) return onChange(false, permissionsForScope(normalizePermissions([...value, ...keys]), scope));
     // إلغاء صلاحية العرض يلغي ما يعتمد عليها
     const off = new Set(keys);
     onChange(false, value.filter((p) => !off.has(p) && !(REQUIRES[p] && off.has(REQUIRES[p]!))));
@@ -243,17 +261,41 @@ function PermissionPicker({
       </label>
       {!isSuper && (
         <>
+          <fieldset className="rounded-xl border border-gray-200 p-3">
+            <legend className="sr-only">البيانات التي يراها</legend>
+            <p className="text-sm font-semibold text-gray-800">البيانات التي يراها</p>
+            <div className="mt-2 grid gap-2 sm:grid-cols-3">
+              {SCOPES.map((s) => (
+                <label
+                  key={s.label}
+                  className={cn(
+                    "flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm",
+                    scope === s.value ? "border-brand-600 bg-brand-50 font-semibold text-brand-800" : "border-gray-200 text-gray-700",
+                  )}
+                >
+                  <input type="radio" name="scope" className="size-4 accent-brand-600" checked={scope === s.value} onChange={() => onScope(s.value)} />
+                  {s.label}
+                </label>
+              ))}
+            </div>
+            {scope && (
+              <p className="mt-2 text-xs leading-5 text-gray-500">
+                تنطبق على الموظفين والمتابعة والتقرير والعقود والطلبات والرسائل. من لم يُحدَّد جنسه لا يظهر له.
+              </p>
+            )}
+          </fieldset>
           <div className="flex items-center justify-between text-sm">
             <p className="font-semibold text-gray-800">
               الصلاحيات ({value.length} من {ALL_PERMISSIONS.length})
             </p>
-            <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => onChange(false, value.length === ALL_PERMISSIONS.length ? [] : [...ALL_PERMISSIONS])}>
-              {value.length === ALL_PERMISSIONS.length ? "إلغاء الكل" : "تحديد الكل"}
+            <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => onChange(false, value.length === available.length ? [] : [...available])}>
+              {value.length === available.length ? "إلغاء الكل" : "تحديد الكل"}
             </button>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {PERMISSION_GROUPS.map((g) => {
               const keys = g.items.map((i) => i.key) as Permission[];
+              const usable = keys.filter((k) => available.includes(k));
               const n = keys.filter((k) => value.includes(k)).length;
               return (
                 <fieldset key={g.title} className="rounded-xl border border-gray-200 p-3">
@@ -262,9 +304,9 @@ function PermissionPicker({
                     <input
                       type="checkbox"
                       className="size-4 accent-brand-600"
-                      checked={n === keys.length}
+                      checked={n === usable.length}
                       ref={(el) => {
-                        if (el) el.indeterminate = n > 0 && n < keys.length;
+                        if (el) el.indeterminate = n > 0 && n < usable.length;
                       }}
                       onChange={(e) => toggle(keys, e.target.checked)}
                     />
@@ -273,10 +315,14 @@ function PermissionPicker({
                   <div className="mt-2 space-y-2">
                     {g.items.map((i) => (
                       <label key={i.key} className="flex cursor-pointer items-start gap-2 text-sm text-gray-700">
-                        <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-brand-600" checked={value.includes(i.key)} onChange={(e) => toggle([i.key], e.target.checked)} />
+                        <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-brand-600" disabled={!available.includes(i.key)} checked={value.includes(i.key)} onChange={(e) => toggle([i.key], e.target.checked)} />
                         <span>
                           {i.label}
-                          {"hint" in i && <span className="block text-xs text-gray-500">{i.hint}</span>}
+                          {"hint" in i && (
+                            <span className="block text-xs text-gray-500">
+                              {available.includes(i.key) ? i.hint : "غير متاحة هنا لأن النسخة تحوي بيانات الرجال والنساء"}
+                            </span>
+                          )}
                         </span>
                       </label>
                     ))}
