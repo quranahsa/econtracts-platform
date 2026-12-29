@@ -1,4 +1,5 @@
 import "server-only";
+import { SANAD_API } from "./sanad";
 import type { AppSettings } from "./types";
 import { fillVariables, waMeLink } from "./utils";
 
@@ -42,10 +43,15 @@ function deepFill(value: unknown, vars: Record<string, string>): unknown {
 /**
  * إرسال رسالة؛ إذا فشل إرسال الملف (PDF/صورة) يُعاد الإرسال تلقائياً كرسالة نصية تحتوي رابط العقد.
  */
-export async function sendWhatsApp(settings: AppSettings, p: WhatsAppPayload): Promise<WhatsAppResult> {
+export async function sendWhatsApp(
+  settings: AppSettings,
+  p: WhatsAppPayload,
+  /** noFallback: للتجربة، حتى يظهر سبب فشل الملف بدل إخفائه خلف الرسالة البديلة */
+  opts: { noFallback?: boolean } = {},
+): Promise<WhatsAppResult> {
   const first = await sendWhatsAppOnce(settings, p);
   const hasMedia = Boolean(p.mediaUrl || p.imageUrl || p.pdfUrl);
-  if (first.ok || !hasMedia || !settings.whatsapp_endpoint) return first;
+  if (first.ok || opts.noFallback || !hasMedia || !settings.whatsapp_endpoint) return first;
   const fallback = await sendWhatsAppOnce(settings, { phone: p.phone, message: p.message, name: p.name, link: p.link });
   return {
     ok: fallback.ok,
@@ -167,6 +173,36 @@ async function sendWhatsAppOnce(settings: AppSettings, p: WhatsAppPayload): Prom
 
   // نفس مفتاح منع التكرار في كل المحاولات، فلا تصل الرسالة مرتين إن نجحت محاولة سابقة دون رد
   return postWithRetry(endpoint, init);
+}
+
+/**
+ * سند ترد بـ 200 عند قبول الرسالة فقط؛ وقد تفشل بعدها (مثلاً إذا تعذر على واتساب تنزيل ملف العقد).
+ * تُستخدم في التجربة لقراءة الحالة الفعلية بعد ثوانٍ من الإرسال.
+ */
+export async function sanadDeliveryStatus(settings: AppSettings, sendResponse: string): Promise<{ failed: boolean; text: string } | null> {
+  if (!/sanadwa\.com/i.test(settings.whatsapp_endpoint ?? "") || !settings.whatsapp_token) return null;
+  // النص مقصوص إلى 1000 حرف فقد لا يكون JSON كاملاً
+  const id = sendResponse.match(/"message_id"\s*:\s*"([^"]+)"/)?.[1];
+  if (!id) return null;
+  let status = "";
+  for (let i = 0; i < 4; i++) {
+    await new Promise((r) => setTimeout(r, 2_500));
+    try {
+      const res = await fetch(`${SANAD_API}/messages/${encodeURIComponent(id)}`, {
+        headers: { Authorization: `Bearer ${settings.whatsapp_token.trim()}` },
+        signal: AbortSignal.timeout(5_000),
+        cache: "no-store",
+      });
+      if (!res.ok) continue;
+      const { data } = (await res.json()) as { data?: { status?: string | null; error?: string | null } };
+      status = data?.status ?? "";
+      if (status === "failed") return { failed: true, text: `قبلت سند الرسالة ثم فشل تسليمها: ${data?.error ?? "بدون سبب"}` };
+      if (status === "delivered" || status === "read") return { failed: false, text: "وصلت الرسالة إلى الجوال" };
+    } catch {
+      /* نحاول مرة أخرى */
+    }
+  }
+  return { failed: false, text: "قبلت سند الرسالة، ولم يصل تأكيد التسليم بعد" };
 }
 
 export function messageVars(p: {

@@ -2,7 +2,7 @@ import { baseUrl, errorJson, isUuid, json, loadSettings } from "@/lib/server-dat
 import { getServiceSupabase, requireAdmin } from "@/lib/supabase/server";
 import { BUCKET_SIGNED } from "@/lib/types";
 import { COMPLETE_PROFILE_MESSAGE, fillVariables, missingFields, normalizePhone, waMeLink } from "@/lib/utils";
-import { messageVars, sendWhatsApp } from "@/lib/whatsapp";
+import { messageVars, sanadDeliveryStatus, sendWhatsApp } from "@/lib/whatsapp";
 
 /**
  * إرسال رسائل واتساب من لوحة التحكم:
@@ -21,6 +21,7 @@ export async function POST(req: Request) {
       employee_id?: string;
       phone?: string;
       force_manual?: boolean;
+      test_kind?: "notice" | "invite" | "contract";
     };
     const sb = getServiceSupabase();
     const settings = await loadSettings();
@@ -30,11 +31,18 @@ export async function POST(req: Request) {
       const phone = normalizePhone(b.phone ?? "", settings.default_country_code);
       if (!phone) return errorJson("أدخل رقم جوال للتجربة");
       if (!settings.whatsapp_endpoint) return errorJson("أدخل رابط البوابة أولاً واحفظ الإعدادات");
+      const base = baseUrl(req, settings);
       const r = await sendWhatsApp(settings, {
         phone,
         message: `رسالة تجريبية من منصة عقود ${settings.org_name} ✅`,
-      });
-      return json({ ok: r.ok, status: r.status, response: r.response });
+        name: "تجربة",
+        ...(b.test_kind === "invite" ? { kind: "invite" as const, link: `${base}/sign?t=test` } : {}),
+        // ملف ثابت من المنصة نفسها، فتنجح تجربة القالب بمعزل عن تخزين العقود
+        ...(b.test_kind === "contract" ? { pdfUrl: `${base}/test-contract.pdf`, fileName: "عقد تجريبي.pdf" } : {}),
+      }, { noFallback: true });
+      const delivery = r.ok ? await sanadDeliveryStatus(settings, r.response) : null;
+      if (delivery?.failed) return json({ ok: false, status: r.status, response: delivery.text });
+      return json({ ok: r.ok, status: r.status, response: delivery ? `${delivery.text}\n${r.response}` : r.response });
     }
 
     if (!isUuid(b.employee_id)) return errorJson("الموظف غير محدد");

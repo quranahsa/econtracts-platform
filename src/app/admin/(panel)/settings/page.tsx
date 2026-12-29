@@ -3,6 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import AdminsCard from "@/components/admin/AdminsCard";
 import BackupsCard from "@/components/admin/BackupsCard";
+import SanadCard from "@/components/admin/SanadCard";
 import { Building2, ImagePlus, Loader2, MessageCircle, Save, Send, ShieldCheck, Trash2 } from "lucide-react";
 import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
 import { toast } from "@/components/admin/toast";
@@ -54,70 +55,6 @@ const PRESETS: Preset[] = [
     },
   },
   {
-    name: "سند (SanadWA)",
-    note: "ضع مفتاح API من سند في خانة التوكن، واستبدل PHONE_NUMBER_ID (في الخانتين) بمعرّف رقمك في سند. يلزم 3 قوالب معتمدة: econtracts_contract (برأس مستند PDF)، econtracts_invite (دعوة التوقيع مع زر رابط)، econtracts_notice (بقية الرسائل). استبدل PHONE_NUMBER_ID في كل المواضع.",
-    values: {
-      whatsapp_endpoint: "https://api.sanadwa.com/v1/messages/template",
-      whatsapp_text_endpoint: "https://api.sanadwa.com/v1/messages/template",
-      whatsapp_body_format: "json",
-      whatsapp_auth_header: "Authorization",
-      whatsapp_token_prefix: "Bearer ",
-      // رسالة العقد: قالب برأس "مستند" يحمل ملف PDF الموقّع (صيغة WhatsApp Cloud API)
-      whatsapp_body_template: JSON.stringify(
-        {
-          phone_number_id: "PHONE_NUMBER_ID",
-          to_phone: "{{phone_plus}}",
-          template_name: "econtracts_contract",
-          template_language: "ar",
-          template_components: [
-            {
-              type: "header",
-              parameters: [{ type: "document", document: { link: "{{pdf_url}}", filename: "{{file_name}}" } }],
-            },
-            {
-              type: "body",
-              parameters: [
-                { type: "text", text: "{{name}}" },
-                { type: "text", text: "{{org}}" },
-              ],
-            },
-          ],
-        },
-        null,
-        2,
-      ),
-      // الرسائل النصية: econtracts_notice، ودعوات/تذكير التوقيع: econtracts_invite (الاسم، الجهة، الرابط)
-      whatsapp_text_body_template: JSON.stringify(
-        {
-          phone_number_id: "PHONE_NUMBER_ID",
-          to_phone: "{{phone_plus}}",
-          template_name: "econtracts_notice",
-          template_language: "ar",
-          template_params: ["{{org}}", "{{message_oneline}}"],
-          __invite: {
-            phone_number_id: "PHONE_NUMBER_ID",
-            to_phone: "{{phone_plus}}",
-            template_name: "econtracts_invite",
-            template_language: "ar",
-            // النص: {{1}} الاسم و{{2}} الجهة، وزر رابط ديناميكي "توقيع العقد": .../sign?t={{1}}
-            template_components: [
-              {
-                type: "body",
-                parameters: [
-                  { type: "text", text: "{{name}}" },
-                  { type: "text", text: "{{org}}" },
-                ],
-              },
-              { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: "{{sign_token}}" }] },
-            ],
-          },
-        },
-        null,
-        2,
-      ),
-    },
-  },
-  {
     name: "WhatsApp Cloud API (Meta)",
     note: "استبدل PHONE_NUMBER_ID. تنبيه: Meta تشترط قوالب رسائل معتمدة لبدء المحادثة.",
     values: {
@@ -155,26 +92,33 @@ export default function SettingsPage() {
 
   const set = <K extends keyof AppSettings>(k: K, v: AppSettings[K]) => setS((x) => ({ ...x, [k]: v }));
 
-  const save = async () => {
+  const save = async (patch: Partial<AppSettings> = {}): Promise<boolean> => {
+    const next = { ...s, ...patch };
+    const fail = (msg: string) => {
+      toast(msg, "error");
+      return false;
+    };
     for (const k of ["whatsapp_body_template", "whatsapp_text_body_template"] as const) {
       try {
-        JSON.parse(s[k] || "{}");
+        JSON.parse(next[k] || "{}");
       } catch {
-        return toast("قالب جسم الطلب يجب أن يكون JSON صالحاً", "error");
+        return fail("قالب جسم الطلب يجب أن يكون JSON صالحاً");
       }
     }
-    if (!s.contract_year || s.contract_year < 2000) return toast("سنة العقد غير صحيحة", "error");
+    if (!next.contract_year || next.contract_year < 2000) return fail("سنة العقد غير صحيحة");
     setSaving(true);
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { id, ...rest } = s;
+    const { id, ...rest } = next;
     const { error } = await supabase
       .from("app_settings")
       .update({ ...rest, public_base_url: rest.public_base_url?.trim() || null, whatsapp_text_endpoint: rest.whatsapp_text_endpoint?.trim() || null })
       .eq("id", 1);
     setSaving(false);
-    if (error) return toast(error.message, "error");
+    if (error) return fail(error.message);
+    setS(next);
     await reloadSettings();
     toast("تم حفظ الإعدادات");
+    return true;
   };
 
   const [logoBusy, setLogoBusy] = useState(false);
@@ -219,6 +163,7 @@ export default function SettingsPage() {
     toast("تم حذف الشعار");
   };
 
+  const [testKind, setTestKind] = useState<"notice" | "invite" | "contract">("contract");
   const test = async () => {
     setTesting(true);
     setTestResult(null);
@@ -226,7 +171,7 @@ export default function SettingsPage() {
       const res = await fetch("/api/admin/whatsapp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "test", phone: testPhone }),
+        body: JSON.stringify({ action: "test", phone: testPhone, test_kind: testKind }),
       });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error);
@@ -243,7 +188,7 @@ export default function SettingsPage() {
       <PageHeader
         title="الإعدادات"
         actions={
-          <button className="btn-primary" onClick={save} disabled={saving}>
+          <button className="btn-primary" onClick={() => void save()} disabled={saving}>
             {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />} حفظ الإعدادات
           </button>
         }
@@ -339,8 +284,10 @@ export default function SettingsPage() {
           hint="عند التعطيل يُستخدم الإرسال اليدوي عبر واتساب ويب (wa.me) كخيار احتياطي"
         />
 
+        <SanadCard settings={s} onSave={save} />
+
         <div>
-          <p className="label">قوالب جاهزة</p>
+          <p className="label">بوابات أخرى</p>
           <div className="flex flex-wrap gap-2">
             {PRESETS.map((p) => (
               <button
@@ -423,8 +370,13 @@ export default function SettingsPage() {
 
         <div className="rounded-xl border border-gray-200 p-3">
           <p className="label">تجربة الإرسال (بعد حفظ الإعدادات)</p>
-          <div className="flex gap-2">
-            <input className="input" dir="ltr" placeholder="05XXXXXXXX" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} />
+          <div className="flex flex-wrap gap-2">
+            <select className="input w-auto shrink-0" aria-label="نوع الرسالة" value={testKind} onChange={(e) => setTestKind(e.target.value as typeof testKind)}>
+              <option value="contract">عقد PDF</option>
+              <option value="invite">دعوة</option>
+              <option value="notice">رسالة</option>
+            </select>
+            <input className="input min-w-40 flex-1" dir="ltr" placeholder="05XXXXXXXX" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} />
             <button className="btn-whatsapp shrink-0" onClick={test} disabled={testing || !testPhone}>
               {testing ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} إرسال تجربة
             </button>
