@@ -11,13 +11,14 @@ import { trackingWhere } from "@/lib/tracking";
 export async function POST(req: Request) {
   if (!(await requireAdmin())) return errorJson("غير مصرح", 401);
   try {
-    const b = (await req.json().catch(() => ({}))) as { q?: string; role?: string };
+    const b = (await req.json().catch(() => ({}))) as { q?: string; role?: string; status?: string };
     const settings = await loadSettings();
     if (!settings.whatsapp_enabled || !settings.whatsapp_endpoint) return errorJson("بوابة واتساب غير مفعلة");
     const params: unknown[] = [];
-    const where = trackingWhere({ q: b.q, role: b.role, status: "pending" }, params);
+    const where = trackingWhere({ q: b.q, role: b.role, status: b.status }, params);
+    // نفس فلتر الصفحة، مع قصر التذكير دائماً على من لم يوقّع وله رقم جوال
     const rows = await query<{ id: string }>(
-      `select id from employee_status${where} and phone is not null order by full_name limit 20000`,
+      `select id from employee_status${where ? `${where} and` : " where"} not is_signed and phone is not null order by full_name limit 20000`,
       params,
     );
     const base = baseUrl(req, settings);

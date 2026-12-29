@@ -1,11 +1,13 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   CheckCircle2,
   Clock,
   Copy,
   Download,
   FileSpreadsheet,
+  FileText,
   Image as ImageIcon,
   Loader2,
   Radio,
@@ -27,7 +29,7 @@ import {
 import type { EmployeeStatusRow, JobRole } from "@/lib/types";
 import { cn, displayPhone, formatDateTime } from "@/lib/utils";
 
-type StatusFilter = "all" | "signed" | "pending";
+type StatusFilter = "all" | "signed" | "pending" | "signed_complete" | "incomplete" | "self";
 
 const PAGE_SIZE = 20;
 
@@ -154,7 +156,7 @@ export default function DashboardPage() {
       const r = await getJson<{ queued: number }>("/api/admin/reminders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ q: qDebounced, role: roleFilter }),
+        body: JSON.stringify({ q: qDebounced, role: roleFilter, status }),
       });
       toast(`تمت جدولة ${r.queued} تذكير، وستُرسل خلال ${Math.ceil(r.queued / 60)} دقيقة تقريباً`);
     } catch (e) {
@@ -186,11 +188,13 @@ export default function DashboardPage() {
       "البريد الإلكتروني": r.email ?? "",
       الوظيفة: r.role_name ?? "",
       الحالة: r.is_signed ? "تم التوقيع" : "بانتظار التوقيع",
+      "البيانات الناقصة": r.missing?.join("، ") ?? "",
+      التسجيل: r.source === "self" ? "ذاتي" : "من الإدارة",
       "تاريخ التوقيع": r.signed_at ? formatDateTime(r.signed_at) : "",
       "عدد التذكيرات": r.reminders_sent,
     }));
     const ws = XLSX.utils.json_to_sheet(data);
-    ws["!cols"] = [{ wch: 30 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 22 }, { wch: 12 }];
+    ws["!cols"] = [{ wch: 30 }, { wch: 14 }, { wch: 14 }, { wch: 26 }, { wch: 16 }, { wch: 16 }, { wch: 34 }, { wch: 12 }, { wch: 22 }, { wch: 12 }];
     const wb = XLSX.utils.book_new();
     wb.Workbook = { Views: [{ RTL: true }] };
     XLSX.utils.book_append_sheet(wb, ws, "حالة التوقيع");
@@ -214,6 +218,9 @@ export default function DashboardPage() {
             >
               <Radio className={cn("size-3.5", live && "animate-pulse")} /> {live ? "مباشر" : "غير متصل"}
             </span>
+            <Link href="/admin/report" className="btn-outline">
+              <FileText className="size-4" /> تقرير المعلمين
+            </Link>
             <button className="btn-outline" onClick={exportExcel} disabled={!total || exporting}>
               {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />} تصدير Excel
             </button>
@@ -258,7 +265,7 @@ export default function DashboardPage() {
 
       {/* الفلاتر */}
       <div className="card mt-4 p-3">
-        <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto]">
+        <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
           <div className="relative">
             <Search className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" />
             <input className="input pr-9" placeholder="بحث بالاسم أو الهوية أو الجوال أو البريد" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -272,12 +279,15 @@ export default function DashboardPage() {
             ))}
             <option value="none">بدون وظيفة</option>
           </select>
-          <div className="grid grid-cols-3 rounded-xl bg-gray-100 p-1 text-sm">
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-gray-100 p-1 text-sm sm:col-span-2 sm:grid-cols-3 lg:grid-cols-6">
             {(
               [
                 ["all", "الكل"],
                 ["signed", "وقّع"],
                 ["pending", "لم يوقّع"],
+                ["signed_complete", "موقّع وبياناته مكتملة"],
+                ["incomplete", "بياناته ناقصة"],
+                ["self", "مسجّل ذاتياً"],
               ] as Array<[StatusFilter, string]>
             ).map(([k, l]) => (
               <button
@@ -295,10 +305,10 @@ export default function DashboardPage() {
             {total ? `عرض ${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, total)} من ${total}` : "لا نتائج"}
             {total !== stats.total && ` (الإجمالي ${stats.total})`}
           </span>
-          {settings.whatsapp_enabled && status !== "signed" && pendingCount > 0 && (
+          {settings.whatsapp_enabled && pendingCount > 0 && (
             <button className="btn-whatsapp px-3 py-1.5 text-xs" onClick={remindAll} disabled={Boolean(bulk)}>
               {bulk ? <Loader2 className="size-3.5 animate-spin" /> : <WhatsAppIcon className="size-3.5" />}
-              {bulk ? "جارٍ الجدولة…" : `تذكير جميع من لم يوقّع (${pendingCount})`}
+              {bulk ? "جارٍ الجدولة…" : `${status === "all" || status === "pending" ? "تذكير جميع من لم يوقّع" : "تذكير من لم يوقّع في هذا الفرز"} (${pendingCount})`}
             </button>
           )}
         </div>
@@ -331,7 +341,10 @@ export default function DashboardPage() {
               <tbody className="divide-y divide-gray-100">
                 {rows.map((r) => (
                   <tr key={r.id} className="hover:bg-gray-50/60">
-                    <td className="px-4 py-3 font-medium text-gray-900">{r.full_name}</td>
+                    <td className="px-4 py-3 font-medium text-gray-900">
+                      {r.full_name}
+                      <RowNotes row={r} />
+                    </td>
                     <td className="px-4 py-3 tabular-nums text-gray-600">{r.national_id}</td>
                     <td className="px-4 py-3 tabular-nums text-gray-600" dir="ltr" style={{ textAlign: "right" }}>
                       {displayPhone(r.phone ?? "", cc)}
@@ -357,6 +370,7 @@ export default function DashboardPage() {
                       <p className="mt-0.5 text-xs text-gray-500">
                         {r.role_name ?? "بدون وظيفة"} · <span className="tabular-nums">{r.national_id}</span>
                       </p>
+                      <RowNotes row={r} />
                     </div>
                     <StatusBadge row={r} />
                   </div>
@@ -434,6 +448,20 @@ export default function DashboardPage() {
       </div>
     );
   }
+}
+
+/** ملاحظات تحت الاسم: التسجيل الذاتي وحالة اعتماده، والخانات الناقصة */
+function RowNotes({ row }: { row: EmployeeStatusRow }) {
+  const self = row.source === "self";
+  if (!self && !row.missing?.length) return null;
+  return (
+    <div className="mt-0.5 space-y-0.5 text-[11px] font-normal leading-5">
+      {self && (
+        <p className="text-sky-700">سجّل ذاتياً{row.is_signed && row.approval_status === "pending" && "، وعقده بانتظار الاعتماد"}</p>
+      )}
+      {Boolean(row.missing?.length) && <p className="text-amber-700">ينقصه: {row.missing!.join("، ")}</p>}
+    </div>
+  );
 }
 
 function StatusBadge({ row }: { row: EmployeeStatusRow }) {

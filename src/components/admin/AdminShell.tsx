@@ -165,7 +165,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
     <Ctx.Provider value={ctx}>
       <div className="min-h-dvh lg:flex">
         {/* الشريط الجانبي (سطح المكتب) */}
-        <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col bg-brand-900 text-white lg:flex">
+        <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col bg-brand-900 text-white lg:flex print:hidden">
           <div className="flex items-center gap-3 border-b border-white/10 px-5 py-5">
             <div className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white p-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -212,7 +212,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
         </aside>
 
         {/* الشريط العلوي (الجوال) */}
-        <header className="sticky top-0 z-30 flex items-center justify-between bg-brand-900 px-4 py-3 text-white lg:hidden">
+        <header className="sticky top-0 z-30 flex items-center justify-between bg-brand-900 px-4 py-3 text-white lg:hidden print:hidden">
           <div className="flex items-center gap-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={logoUrl(ctx!.settings)} alt="الشعار" className="size-8 rounded-md bg-white object-contain p-0.5" />
@@ -239,7 +239,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
         <ConfirmHost />
 
         {/* شريط التنقل السفلي (الجوال) */}
-        <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
+        <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden">
           {NAV.map(({ href, label, icon: Icon }) => (
             <Link
               key={href}

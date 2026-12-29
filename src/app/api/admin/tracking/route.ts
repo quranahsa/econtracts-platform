@@ -2,10 +2,14 @@ import { query } from "@/lib/db/sql";
 import { requireAdmin } from "@/lib/supabase/server";
 import { errorJson, json } from "@/lib/server-data";
 import { trackingWhere } from "@/lib/tracking";
+import { missingFields } from "@/lib/utils";
+import type { EmployeeStatusRow } from "@/lib/types";
 
 const PAGE_SIZE = 20;
 const COLUMNS =
-  "id, full_name, national_id, phone, email, role_id, role_name, invite_token, reminders_sent, last_reminded_at, signed_at, pdf_path, image_path, file_name, is_signed";
+  "id, full_name, national_id, phone, email, role_id, role_name, invite_token, reminders_sent, last_reminded_at, signed_at, pdf_path, image_path, file_name, is_signed, national_address, source, approval_status";
+
+const withMissing = (rows: EmployeeStatusRow[]) => rows.map((r) => ({ ...r, missing: missingFields(r) }));
 
 /**
  * لوحة المتابعة: الإحصائيات تُحسب في قاعدة البيانات (GROUP BY)،
@@ -20,16 +24,16 @@ export async function GET(req: Request) {
     const where = trackingWhere({ q: sp.get("q"), role: sp.get("role"), status: sp.get("status") }, params);
 
     if (sp.get("export") === "1") {
-      const rows = await query(
+      const rows = await query<EmployeeStatusRow>(
         `select ${COLUMNS} from employee_status${where} order by full_name, id limit 50000`,
         params,
       );
-      return json({ rows });
+      return json({ rows: withMissing(rows) });
     }
 
     const page = Math.max(1, Math.min(100000, Number(sp.get("page")) || 1));
     const [rows, total, stats] = await Promise.all([
-      query(
+      query<EmployeeStatusRow>(
         `select ${COLUMNS} from employee_status${where} order by full_name, id limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}`,
         params,
       ),
@@ -45,7 +49,7 @@ export async function GET(req: Request) {
           ),
     ]);
     return json({
-      rows,
+      rows: withMissing(rows),
       total: total[0]?.n ?? 0,
       pending_with_phone: total[0]?.pending ?? 0,
       page,

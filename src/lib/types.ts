@@ -79,6 +79,8 @@ export interface EmployeeStatusRow {
   file_name: string | null;
   whatsapp_status: string | null;
   is_signed: boolean;
+  /** أسماء الخانات الناقصة (يحسبها الخادم في لوحة المتابعة) */
+  missing?: string[];
 }
 
 export interface ContractRow {
