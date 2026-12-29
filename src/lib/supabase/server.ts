@@ -4,6 +4,7 @@ import { query } from "@/lib/db/sql";
 import { executePlan } from "@/lib/db/sql";
 import { QueryBuilder } from "@/lib/db/query";
 import type { DbClient, StorageApi } from "@/lib/db/client-types";
+import { hasPermission, normalizePermissions, type Access, type Permission } from "@/lib/auth/permissions";
 import { readSessionToken, SESSION_COOKIE, type SessionUser } from "@/lib/auth/session";
 import {
   deleteObjects,
@@ -93,13 +94,32 @@ function makeClient(user: SessionUser | null): DbClient {
   };
 }
 
-export async function isAdminId(id: string): Promise<boolean> {
+export interface AdminAccess extends Access {
+  id: string;
+  full_name: string | null;
+}
+
+/** صلاحيات الحساب كما هي الآن في قاعدة البيانات (أي تغيير يسري فوراً)، أو null إن حُذف أو أُوقف */
+export async function getAccess(id: string): Promise<AdminAccess | null> {
   try {
-    const r = await query(`select 1 from admins where user_id = $1`, [id]);
-    return r.length > 0;
+    const r = await query<{ is_super: boolean; permissions: string[]; full_name: string | null }>(
+      `select is_super, permissions, full_name from admins where user_id = $1 and is_active`,
+      [id],
+    );
+    if (!r[0]) return null;
+    return { id, full_name: r[0].full_name, is_super: r[0].is_super, permissions: normalizePermissions(r[0].permissions) };
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function currentAccess(): Promise<AdminAccess | null> {
+  const u = await currentSessionUser();
+  return u ? getAccess(u.id) : null;
+}
+
+export async function isAdminId(id: string): Promise<boolean> {
+  return (await getAccess(id)) !== null;
 }
 
 export async function currentSessionUser(): Promise<SessionUser | null> {
@@ -121,9 +141,15 @@ export function getServiceSupabase(): DbClient {
   return service;
 }
 
-/** يتحقق أن المستخدم الحالي مشرف، ويعيد معرّفه أو null */
-export async function requireAdmin(): Promise<string | null> {
-  const u = await currentSessionUser();
-  if (!u) return null;
-  return (await isAdminId(u.id)) ? u.id : null;
+/**
+ * يتحقق من صلاحية المستخدم الحالي، ويعيد معرّفه أو null.
+ *  - requireAdmin("employees.view"): يملك الصلاحية (أو إحدى الصلاحيات إن مُررت قائمة)
+ *  - requireAdmin("any"): أي مستخدم فعّال في لوحة التحكم
+ *  - requireAdmin(): مدير كامل الصلاحيات فقط — وهو الافتراضي حتى لا تُفتح أي واجهة جديدة بالخطأ
+ */
+export async function requireAdmin(need?: Permission | readonly Permission[] | "any"): Promise<string | null> {
+  const a = await currentAccess();
+  if (!a) return null;
+  if (a.is_super || need === "any") return a.id;
+  return need && hasPermission(a, need) ? a.id : null;
 }

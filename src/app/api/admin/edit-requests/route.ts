@@ -16,8 +16,8 @@ import { fillVariables } from "@/lib/utils";
  *  - reject_contract: رفض العقد (حذفه وملفاته) مع رسالة للموظف
  */
 export async function POST(req: Request) {
-  const adminId = await requireAdmin();
-  if (!adminId) return errorJson("غير مصرح", 401);
+  const adminId = await requireAdmin(["employees.edit", "requests.decide"]);
+  if (!adminId) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   try {
     const b = (await req.json().catch(() => ({}))) as {
       action?: "approve" | "finish" | "reject" | "link" | "approve_contract" | "reject_contract";
@@ -29,6 +29,8 @@ export async function POST(req: Request) {
       data?: { full_name?: string; phone?: string; email?: string };
       force_manual?: boolean;
     };
+    // رابط التعديل من صلاحية تعديل الموظفين، وبقية الإجراءات من صلاحية اعتماد الطلبات
+    if (!(await requireAdmin(b.action === "link" ? "employees.edit" : "requests.decide"))) return errorJson("ليس لديك صلاحية لهذا الإجراء", 403);
     const sb = getServiceSupabase();
     const settings = await loadSettings();
     const cc = settings.default_country_code;

@@ -1,5 +1,7 @@
 import { query } from "@/lib/db/sql";
-import { requireAdmin } from "@/lib/supabase/server";
+import { redact } from "@/lib/auth/db-policy";
+import { hasPermission } from "@/lib/auth/permissions";
+import { currentAccess } from "@/lib/supabase/server";
 import { errorJson, json } from "@/lib/server-data";
 import { missingFields } from "@/lib/utils";
 
@@ -23,9 +25,11 @@ interface Row {
  * ويصل المتصفح 20 صفاً فقط بدل القائمة كاملة.
  */
 export async function GET(req: Request) {
-  if (!(await requireAdmin())) return errorJson("غير مصرح", 401);
+  const access = await currentAccess();
+  const sp = new URL(req.url).searchParams;
+  if (!access || !hasPermission(access, sp.get("role_counts") === "1" ? ["employees.view", "roles.view"] : "employees.view"))
+    return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   try {
-    const sp = new URL(req.url).searchParams;
     // عدد الموظفين لكل وظيفة (صفحة الوظائف) يُحسب في قاعدة البيانات بدل جلب كل الموظفين
     if (sp.get("role_counts") === "1") {
       const r = await query<{ role_id: string; n: number }>(
@@ -52,7 +56,7 @@ export async function GET(req: Request) {
     const list = onlyIncomplete ? withMissing.filter((r) => r.missing.length) : withMissing;
     const totalAll = q ? (await query<{ n: number }>(`select count(*) as n from employees`))[0]?.n ?? 0 : rows.length;
     return json({
-      rows: list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+      rows: redact(access, list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)),
       total: list.length,
       total_all: totalAll,
       incomplete: incompleteCount,

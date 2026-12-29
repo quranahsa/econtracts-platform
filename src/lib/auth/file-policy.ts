@@ -1,0 +1,49 @@
+import "server-only";
+import { query } from "@/lib/db/sql";
+import { currentAccess } from "@/lib/supabase/server";
+import { hasPermission } from "./permissions";
+
+/** صلاحيات الوصول المباشر لملفات التخزين من لوحة التحكم */
+
+export async function canReadFile(bucket: string, path: string): Promise<boolean> {
+  const a = await currentAccess();
+  if (!a) return false;
+  if (a.is_super) return true;
+  if (bucket === "templates") return hasPermission(a, "roles.view");
+  if (bucket === "backups") return hasPermission(a, "backups.manage");
+  if (bucket !== "signed-contracts") return false;
+  if (hasPermission(a, "archive.view")) return true;
+  if (!hasPermission(a, "requests.view")) return false;
+  // من يراجع الطلبات فقط يفتح العقود التي تنتظر الاعتماد دون بقية الأرشيف
+  const r = await query(
+    `select 1 from contracts where approval_status = 'pending' and $1 in (pdf_path, image_path, signature_path) limit 1`,
+    [path],
+  );
+  return r.length > 0;
+}
+
+/** الكليشة وملفات القوالب لمن يحرر العقود، والشعار (branding/) لمن يعدّل الإعدادات */
+export async function canUploadFile(bucket: string, path: string): Promise<boolean> {
+  const a = await currentAccess();
+  if (!a) return false;
+  if (a.is_super) return true;
+  if (bucket !== "templates") return false;
+  return hasPermission(a, path.startsWith("branding/") ? "settings.manage" : "roles.edit");
+}
+
+export async function canRemoveFiles(bucket: string, paths: string[]): Promise<boolean> {
+  const a = await currentAccess();
+  if (!a) return false;
+  if (a.is_super) return true;
+  if (bucket === "signed-contracts") {
+    if (!hasPermission(a, ["archive.delete", "employees.delete"])) return false;
+    // تُحذف الملفات بعد حذف سجلها، فلا يُسمح بحذف ملف ما زال مرتبطاً بعقد
+    const r = await query(
+      `select 1 from contracts where pdf_path = any($1) or image_path = any($1) or signature_path = any($1) limit 1`,
+      [paths],
+    );
+    return r.length === 0;
+  }
+  if (bucket !== "templates") return false;
+  return paths.every((p) => hasPermission(a, p.startsWith("branding/") ? "settings.manage" : "roles.edit"));
+}

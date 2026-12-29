@@ -1,4 +1,4 @@
-import { requireAdmin } from "@/lib/supabase/server";
+import { canUploadFile } from "@/lib/auth/file-policy";
 import { errorJson, json } from "@/lib/server-data";
 import { directGetUrl, getObject, putObject, validPath, verifyObjectToken } from "@/lib/storage/server";
 import { toWebp } from "@/lib/image";
@@ -39,10 +39,10 @@ export async function PUT(req: Request) {
     bucket = t.b;
     path = t.p;
   } else {
-    if (!(await requireAdmin())) return errorJson("غير مصرح", 401);
     bucket = sp.get("bucket") ?? "";
     path = sp.get("path") ?? "";
     if (!validPath(bucket, path)) return errorJson("مسار غير صالح");
+    if (!(await canUploadFile(bucket, path))) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   }
   const len = Number(req.headers.get("content-length") ?? 0);
   if (len > MAX_UPLOAD) return errorJson("حجم الملف كبير جداً", 413);

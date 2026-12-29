@@ -12,8 +12,7 @@ import { messageVars, sanadDeliveryStatus, sendWhatsApp } from "@/lib/whatsapp";
  * إذا كان الربط غير مفعل تُعاد رابط wa.me للإرسال اليدوي.
  */
 export async function POST(req: Request) {
-  const adminId = await requireAdmin();
-  if (!adminId) return errorJson("غير مصرح", 401);
+  if (!(await requireAdmin(["messages.send", "settings.manage"]))) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
 
   try {
     const b = (await req.json().catch(() => ({}))) as {
@@ -23,6 +22,7 @@ export async function POST(req: Request) {
       force_manual?: boolean;
       test_kind?: "notice" | "invite" | "contract";
     };
+    if (!(await requireAdmin(b.action === "test" ? "settings.manage" : "messages.send"))) return errorJson("ليس لديك صلاحية لهذا الإجراء", 403);
     const sb = getServiceSupabase();
     const settings = await loadSettings();
     const useApi = settings.whatsapp_enabled && !!settings.whatsapp_endpoint && !b.force_manual;

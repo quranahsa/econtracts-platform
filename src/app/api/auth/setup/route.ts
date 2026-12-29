@@ -14,8 +14,8 @@ export async function POST(req: Request) {
   const hash = await hashPassword(password);
   // الإدراج مشروط بعدم وجود مشرفين، في عبارة واحدة لتجنب السباق
   const rows = await query<{ user_id: string }>(
-    `insert into admins (email, password_hash)
-     select $1, $2 where not exists (select 1 from admins)
+    `insert into admins (email, password_hash, is_super)
+     select $1, $2, true where not exists (select 1 from admins)
      returning user_id`,
     [email, hash],
   );

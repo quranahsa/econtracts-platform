@@ -1,5 +1,7 @@
 import { query } from "@/lib/db/sql";
-import { requireAdmin } from "@/lib/supabase/server";
+import { redact } from "@/lib/auth/db-policy";
+import { hasPermission } from "@/lib/auth/permissions";
+import { currentAccess } from "@/lib/supabase/server";
 import { errorJson, json } from "@/lib/server-data";
 import { trackingWhere } from "@/lib/tracking";
 import { missingFields } from "@/lib/utils";
@@ -17,9 +19,11 @@ const withMissing = (rows: EmployeeStatusRow[]) => rows.map((r) => ({ ...r, miss
  * ?export=1 يعيد كل الصفوف المطابقة (لتصدير Excel فقط، حتى 50 ألف صف).
  */
 export async function GET(req: Request) {
-  if (!(await requireAdmin())) return errorJson("غير مصرح", 401);
+  const access = await currentAccess();
+  const sp = new URL(req.url).searchParams;
+  if (!access || !hasPermission(access, sp.get("export") === "1" ? ["tracking.export", "report.view"] : "tracking.view"))
+    return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   try {
-    const sp = new URL(req.url).searchParams;
     const params: unknown[] = [];
     const where = trackingWhere({ q: sp.get("q"), role: sp.get("role"), status: sp.get("status") }, params);
 
@@ -28,7 +32,7 @@ export async function GET(req: Request) {
         `select ${COLUMNS} from employee_status${where} order by full_name, id limit 50000`,
         params,
       );
-      return json({ rows: withMissing(rows) });
+      return json({ rows: redact(access, withMissing(rows)) });
     }
 
     const page = Math.max(1, Math.min(100000, Number(sp.get("page")) || 1));
@@ -49,7 +53,7 @@ export async function GET(req: Request) {
           ),
     ]);
     return json({
-      rows: withMissing(rows),
+      rows: redact(access, withMissing(rows)),
       total: total[0]?.n ?? 0,
       pending_with_phone: total[0]?.pending ?? 0,
       page,

@@ -41,7 +41,7 @@ import {
 } from "@/lib/utils";
 
 export default function ArchivePage() {
-  const { supabase, settings } = useAdmin();
+  const { supabase, settings, can } = useAdmin();
   const [rows, setRows] = useState<ContractRow[]>([]);
   const [loading, setLoading] = useState(true);
   // شجرة الأرشيف: مجلد لكل سنة، وبداخله مجلد لكل وظيفة
@@ -235,7 +235,7 @@ export default function ArchivePage() {
       />
 
       <div className="card mb-4 flex flex-wrap items-center gap-3 p-3">
-        {pendingCount > 0 && (
+        {pendingCount > 0 && can("requests.view") && (
           <a href="/admin/requests" className="badge inline-flex items-center gap-1 bg-amber-50 px-3 py-1.5 text-amber-800">
             <Clock className="size-3.5" /> {pendingCount} عقد بانتظار الاعتماد
           </a>
@@ -401,7 +401,7 @@ export default function ArchivePage() {
                         <ImageIcon className="size-3.5" /> صورة
                       </button>
                     )}
-                    <button
+                    {can("employees.edit") && (<button
                       className="btn-ghost p-2"
                       aria-label="إرسال رابط تعديل"
                       title="إرسال رابط للموظف ليصحّح بياناته (يُحدَّث العقد تلقائياً)"
@@ -422,23 +422,23 @@ export default function ArchivePage() {
                       }}
                     >
                       <Link2 className="size-4" />
-                    </button>
-                    <button
+                    </button>)}
+                    {can("archive.edit") && (<button
                       className="btn-ghost p-2"
                       aria-label="تعديل"
                       title="تعديل بيانات العقد"
                       onClick={() => setEditing({ ...r, phone: displayPhone(r.phone, cc), email: r.email ?? "" })}
                     >
                       <Pencil className="size-4" />
-                    </button>
-                    <button
+                    </button>)}
+                    {can("archive.delete") && (<button
                       className="btn-ghost p-2 text-red-600 hover:bg-red-50"
                       aria-label="حذف"
                       title="حذف العقد"
                       onClick={() => removeContract(r)}
                     >
                       <Trash2 className="size-4" />
-                    </button>
+                    </button>)}
                   </div>
                 </li>
               ))}

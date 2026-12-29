@@ -50,7 +50,7 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export default function DashboardPage() {
-  const { supabase, settings } = useAdmin();
+  const { supabase, settings, can } = useAdmin();
   const [rows, setRows] = useState<EmployeeStatusRow[]>([]);
   const [total, setTotal] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
@@ -218,12 +218,16 @@ export default function DashboardPage() {
             >
               <Radio className={cn("size-3.5", live && "animate-pulse")} /> {live ? "مباشر" : "غير متصل"}
             </span>
-            <Link href="/admin/report" className="btn-outline">
-              <FileText className="size-4" /> تقرير المعلمين
-            </Link>
-            <button className="btn-outline" onClick={exportExcel} disabled={!total || exporting}>
-              {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />} تصدير Excel
-            </button>
+            {can("report.view") && (
+              <Link href="/admin/report" className="btn-outline">
+                <FileText className="size-4" /> تقرير المعلمين
+              </Link>
+            )}
+            {can("tracking.export") && (
+              <button className="btn-outline" onClick={exportExcel} disabled={!total || exporting}>
+                {exporting ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />} تصدير Excel
+              </button>
+            )}
           </>
         }
       />
@@ -305,7 +309,7 @@ export default function DashboardPage() {
             {total ? `عرض ${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, total)} من ${total}` : "لا نتائج"}
             {total !== stats.total && ` (الإجمالي ${stats.total})`}
           </span>
-          {settings.whatsapp_enabled && pendingCount > 0 && (
+          {can("messages.send") && settings.whatsapp_enabled && pendingCount > 0 && (
             <button className="btn-whatsapp px-3 py-1.5 text-xs" onClick={remindAll} disabled={Boolean(bulk)}>
               {bulk ? <Loader2 className="size-3.5 animate-spin" /> : <WhatsAppIcon className="size-3.5" />}
               {bulk ? "جارٍ الجدولة…" : `${status === "all" || status === "pending" ? "تذكير جميع من لم يوقّع" : "تذكير من لم يوقّع في هذا الفرز"} (${pendingCount})`}
@@ -404,13 +408,15 @@ export default function DashboardPage() {
     if (row.is_signed && row.pdf_path) {
       return (
         <div className="flex flex-wrap items-center gap-1.5 md:justify-end">
-          <button
-            className="btn-outline px-2.5 py-1.5 text-xs"
-            onClick={() => downloadSigned(supabase, row.pdf_path!, `${row.file_name}.pdf`).catch((e) => toast(e.message, "error"))}
-          >
-            <Download className="size-3.5" /> PDF
-          </button>
-          {row.image_path && (
+          {can("archive.view") && (
+            <button
+              className="btn-outline px-2.5 py-1.5 text-xs"
+              onClick={() => downloadSigned(supabase, row.pdf_path!, `${row.file_name}.pdf`).catch((e) => toast(e.message, "error"))}
+            >
+              <Download className="size-3.5" /> PDF
+            </button>
+          )}
+          {row.image_path && can("archive.view") && (
             <button
               className="btn-outline px-2.5 py-1.5 text-xs"
               onClick={() => openSigned(supabase, row.image_path!).catch((e) => toast(e.message, "error"))}
@@ -418,28 +424,34 @@ export default function DashboardPage() {
               <ImageIcon className="size-3.5" /> صورة
             </button>
           )}
-          <button
-            className="btn-ghost px-2.5 py-1.5 text-xs text-[#128C7E]"
-            onClick={() =>
-              resendContract(settings, row.id)
-                .then((c) => toast(c === "api" ? "تم إرسال العقد عبر واتساب" : "تم فتح واتساب"))
-                .catch((e) => toast(e.message, "error"))
-            }
-          >
-            <Send className="size-3.5" /> إرسال للموظف
-          </button>
+          {can("messages.send") && (
+            <button
+              className="btn-ghost px-2.5 py-1.5 text-xs text-[#128C7E]"
+              onClick={() =>
+                resendContract(settings, row.id)
+                  .then((c) => toast(c === "api" ? "تم إرسال العقد عبر واتساب" : "تم فتح واتساب"))
+                  .catch((e) => toast(e.message, "error"))
+              }
+            >
+              <Send className="size-3.5" /> إرسال للموظف
+            </button>
+          )}
         </div>
       );
     }
     return (
       <div className="flex flex-wrap items-center gap-1.5 md:justify-end">
-        <button className="btn-whatsapp px-2.5 py-1.5 text-xs" disabled={isBusy} onClick={() => remind(row)}>
-          {isBusy ? <Loader2 className="size-3.5 animate-spin" /> : <WhatsAppIcon className="size-3.5" />}
-          تذكير
-        </button>
-        <button className="btn-outline px-2.5 py-1.5 text-xs" onClick={() => copyLink(row)}>
-          <Copy className="size-3.5" /> نسخ الرابط
-        </button>
+        {can("messages.send") && (
+          <>
+            <button className="btn-whatsapp px-2.5 py-1.5 text-xs" disabled={isBusy} onClick={() => remind(row)}>
+              {isBusy ? <Loader2 className="size-3.5 animate-spin" /> : <WhatsAppIcon className="size-3.5" />}
+              تذكير
+            </button>
+            <button className="btn-outline px-2.5 py-1.5 text-xs" onClick={() => copyLink(row)}>
+              <Copy className="size-3.5" /> نسخ الرابط
+            </button>
+          </>
+        )}
         {row.reminders_sent > 0 && (
           <span className="text-[11px] text-gray-400" title={formatDateTime(row.last_reminded_at)}>
             ذُكّر {row.reminders_sent}×

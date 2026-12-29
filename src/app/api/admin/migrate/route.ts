@@ -55,7 +55,7 @@ async function filePaths(): Promise<Array<[string, string]>> {
 }
 
 export async function POST(req: Request) {
-  if (!(await requireAdmin())) return errorJson("غير مصرح", 401);
+  if (!(await requireAdmin())) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   const b = (await req.json().catch(() => ({}))) as { step?: string; offset?: number; force?: boolean };
   try {
     if (b.step === "tables") {

@@ -7,26 +7,33 @@ import {
   Briefcase,
   ClipboardEdit,
   ExternalLink,
+  KeyRound,
   LayoutDashboard,
   Loader2,
   LogOut,
   Settings,
   ShieldAlert,
+  UserCog,
   Users,
 } from "lucide-react";
 import type { DbClient as SupabaseClient } from "@/lib/db/client-types";
 import { getBrowserSupabase } from "@/lib/supabase/client";
 import type { AppSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { hasPermission, type Access, type Permission } from "@/lib/auth/permissions";
 import { logoUrl } from "@/lib/template-public";
 import { Toaster } from "./toast";
 import { ConfirmHost } from "./confirm";
+import MyPasswordModal from "./MyPasswordModal";
 
 interface AdminCtx {
   supabase: SupabaseClient;
   settings: AppSettings;
   reloadSettings: () => Promise<void>;
   email: string;
+  access: Access;
+  /** هل يملك المستخدم الحالي هذه الصلاحية؟ (الخادم يتحقق أيضاً في كل طلب) */
+  can: (need: Permission | readonly Permission[]) => boolean;
 }
 const Ctx = createContext<AdminCtx | null>(null);
 
@@ -36,14 +43,25 @@ export function useAdmin(): AdminCtx {
   return v;
 }
 
-const NAV = [
-  { href: "/admin", label: "المتابعة", icon: LayoutDashboard },
-  { href: "/admin/employees", label: "الموظفون", icon: Users },
-  { href: "/admin/roles", label: "الوظائف والعقود", icon: Briefcase },
-  { href: "/admin/archive", label: "الأرشيف", icon: Archive },
-  { href: "/admin/requests", label: "الطلبات", icon: ClipboardEdit },
-  { href: "/admin/settings", label: "الإعدادات", icon: Settings },
+/** need: الصلاحية اللازمة لفتح الصفحة، و"super" لمدير كامل الصلاحيات فقط */
+const NAV: Array<{ href: string; label: string; icon: typeof Users; need: Permission | readonly Permission[] | "super" }> = [
+  { href: "/admin", label: "المتابعة", icon: LayoutDashboard, need: "tracking.view" },
+  { href: "/admin/employees", label: "الموظفون", icon: Users, need: "employees.view" },
+  { href: "/admin/roles", label: "الوظائف والعقود", icon: Briefcase, need: "roles.view" },
+  { href: "/admin/archive", label: "الأرشيف", icon: Archive, need: "archive.view" },
+  { href: "/admin/requests", label: "الطلبات", icon: ClipboardEdit, need: "requests.view" },
+  { href: "/admin/users", label: "المستخدمون", icon: UserCog, need: "super" },
+  { href: "/admin/settings", label: "الإعدادات", icon: Settings, need: ["settings.manage", "backups.manage"] },
 ];
+
+function pageAllowed(access: Access, pathname: string): boolean {
+  if (access.is_super) return true;
+  if (pathname.startsWith("/admin/roles/template")) return hasPermission(access, "roles.edit");
+  if (pathname.startsWith("/admin/report")) return hasPermission(access, "report.view");
+  const item = NAV.find((n) => (n.href === "/admin" ? pathname === "/admin" : pathname.startsWith(n.href)));
+  // صفحة غير معرّفة في القائمة: لمدير كامل الصلاحيات فقط
+  return !!item && item.need !== "super" && hasPermission(access, item.need);
+}
 
 export default function AdminShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -53,10 +71,11 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
   const [ctx, setCtx] = useState<AdminCtx | null>(null);
   const [schemaIssues, setSchemaIssues] = useState<string[]>([]);
   const [pendingEdits, setPendingEdits] = useState(0);
+  const [pwOpen, setPwOpen] = useState(false);
 
   // عدد طلبات التعديل المعلّقة (شارة في القائمة)
   useEffect(() => {
-    if (state !== "ready" || !ctx) return;
+    if (state !== "ready" || !ctx?.can("requests.view")) return;
     const sb = ctx.supabase;
     const count = async () => {
       const [edits, contracts] = await Promise.all([
@@ -84,9 +103,18 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
         router.replace("/admin/login");
         return;
       }
-      const { data: isAdmin } = await supabase.rpc("is_admin");
-      if (!isAdmin) {
-        setCtx({ supabase, settings: null as unknown as AppSettings, reloadSettings: async () => {}, email: u.user.email ?? "" });
+      const me = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
+      if (!me.ok) throw new Error(`HTTP ${me.status}`);
+      const access = ((await me.json()) as { access: Access | null }).access;
+      const base = { supabase, email: u.user.email ?? "" };
+      if (!access) {
+        setCtx({
+          ...base,
+          settings: null as unknown as AppSettings,
+          reloadSettings: async () => {},
+          access: { is_super: false, permissions: [] },
+          can: () => false,
+        });
         setState("denied");
         return;
       }
@@ -100,10 +128,10 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
         const s = await fetchSettings();
         setCtx((c) => (c ? { ...c, settings: s } : c));
       };
-      setCtx({ supabase, settings, reloadSettings, email: u.user.email ?? "" });
+      setCtx({ ...base, settings, reloadSettings, access, can: (need) => hasPermission(access, need) });
       setState("ready");
       // فحص أن تحديثات قاعدة البيانات (migrations) مطبّقة، لعرض رسالة واضحة بدلاً من أخطاء متفرقة
-      void (async () => {
+      if (access.is_super) void (async () => {
         const checks: Array<[string, PromiseLike<{ error: { message: string } | null }>]> = [
           ["002_email_signature.sql", supabase.from("contracts").select("email").limit(1)],
           ["003_logo.sql", supabase.from("app_settings").select("logo_path").limit(1)],
@@ -148,7 +176,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
           <h1 className="mt-3 text-lg font-bold">{state === "denied" ? "ليس لديك صلاحية الوصول" : "تعذر تحميل لوحة التحكم"}</h1>
           <p className="mt-2 text-sm text-gray-500">
             {state === "denied"
-              ? `الحساب ${ctx?.email ?? ""} ليس ضمن مشرفي الموارد البشرية. يمكن لمشرف حالي إضافته من صفحة الإعدادات.`
+              ? `الحساب ${ctx?.email ?? ""} موقوف أو محذوف. يمكن لمدير المنصة تفعيله من صفحة المستخدمين.`
               : error}
           </p>
           <button className="btn-outline mt-5" onClick={logout}>
@@ -160,6 +188,10 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
   }
 
   const isActive = (href: string) => (href === "/admin" ? pathname === "/admin" : pathname.startsWith(href));
+
+  const access = ctx!.access;
+  const nav = NAV.filter((n) => access.is_super || (n.need !== "super" && hasPermission(access, n.need)));
+  const allowed = pageAllowed(access, pathname);
 
   return (
     <Ctx.Provider value={ctx}>
@@ -177,7 +209,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
             </div>
           </div>
           <nav className="flex-1 space-y-1 p-3">
-            {NAV.map(({ href, label, icon: Icon }) => (
+            {nav.map(({ href, label, icon: Icon }) => (
               <Link
                 key={href}
                 href={href}
@@ -205,6 +237,12 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
             <p className="truncate px-3 pb-2 text-xs text-white/50" dir="ltr">
               {ctx!.email}
             </p>
+            <button
+              onClick={() => setPwOpen(true)}
+              className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-white/70 hover:bg-white/5"
+            >
+              <KeyRound className="size-5" /> تغيير كلمة المرور
+            </button>
             <button onClick={logout} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-white/70 hover:bg-white/5">
               <LogOut className="size-5" /> تسجيل الخروج
             </button>
@@ -218,9 +256,14 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
             <img src={logoUrl(ctx!.settings)} alt="الشعار" className="size-8 rounded-md bg-white object-contain p-0.5" />
             <span className="font-bold">{ctx!.settings.org_name}</span>
           </div>
-          <button onClick={logout} className="rounded-lg p-2 text-white/70 hover:bg-white/10" aria-label="تسجيل الخروج">
-            <LogOut className="size-5" />
-          </button>
+          <div className="flex">
+            <button onClick={() => setPwOpen(true)} className="rounded-lg p-2 text-white/70 hover:bg-white/10" aria-label="تغيير كلمة المرور">
+              <KeyRound className="size-5" />
+            </button>
+            <button onClick={logout} className="rounded-lg p-2 text-white/70 hover:bg-white/10" aria-label="تسجيل الخروج">
+              <LogOut className="size-5" />
+            </button>
+          </div>
         </header>
 
         <main className="min-w-0 flex-1 px-3 py-4 pb-24 sm:px-6 lg:py-8 lg:pb-8">
@@ -233,14 +276,18 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
               </p>
             </div>
           )}
-          {children}
+          {allowed ? children : <NoAccess first={nav[0]} />}
         </main>
+        {pwOpen && <MyPasswordModal onClose={() => setPwOpen(false)} />}
         <Toaster />
         <ConfirmHost />
 
         {/* شريط التنقل السفلي (الجوال) */}
-        <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden">
-          {NAV.map(({ href, label, icon: Icon }) => (
+        <nav
+          className="fixed inset-x-0 bottom-0 z-30 grid border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden"
+          style={{ gridTemplateColumns: `repeat(${Math.max(1, nav.length)}, minmax(0, 1fr))` }}
+        >
+          {nav.map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
               href={href}
@@ -261,6 +308,29 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
         </nav>
       </div>
     </Ctx.Provider>
+  );
+}
+
+/** صفحة لا يملك المستخدم صلاحيتها: يُنقل إلى أول صفحة متاحة له إن دخل من الرئيسية */
+function NoAccess({ first }: { first?: { href: string; label: string } }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const redirect = pathname === "/admin" && first;
+  useEffect(() => {
+    if (redirect) router.replace(redirect.href);
+  }, [redirect, router]);
+  if (redirect) return null;
+  return (
+    <div className="card mx-auto mt-10 max-w-md p-6 text-center">
+      <ShieldAlert className="mx-auto size-10 text-amber-500" />
+      <h1 className="mt-3 text-lg font-bold">ليس لديك صلاحية لهذه الصفحة</h1>
+      <p className="mt-2 text-sm text-gray-500">يمكن لمدير المنصة منحك الصلاحية من صفحة المستخدمين.</p>
+      {first && (
+        <Link href={first.href} className="btn-outline mt-5">
+          الانتقال إلى {first.label}
+        </Link>
+      )}
+    </div>
   );
 }
 

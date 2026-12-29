@@ -7,6 +7,14 @@ create table if not exists public.admins (
   password_hash text not null,
   created_at    timestamptz not null default now()
 );
+-- إدارة المستخدمين: المشرفون الموجودون قبل هذا التحديث يصبحون "مدير كامل الصلاحيات" (القيمة الافتراضية لحظة إضافة العمود)،
+-- ثم تصبح القيمة الافتراضية false فلا يحصل أي حساب جديد على كل الصلاحيات إلا صراحة
+alter table public.admins add column if not exists is_super boolean not null default true;
+alter table public.admins alter column is_super set default false;
+alter table public.admins add column if not exists permissions text[] not null default '{}';
+alter table public.admins add column if not exists full_name text;
+alter table public.admins add column if not exists is_active boolean not null default true;
+alter table public.admins add column if not exists last_login_at timestamptz;
 
 -- تخزين الملفات داخل قاعدة البيانات (يُستخدم فقط إذا لم يُضبط تخزين S3)
 create table if not exists public.storage_objects (

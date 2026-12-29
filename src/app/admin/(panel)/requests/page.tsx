@@ -44,7 +44,7 @@ const FIELDS: Array<[keyof Req["new_data"], string]> = [
 ];
 
 export default function RequestsPage() {
-  const { supabase, settings } = useAdmin();
+  const { supabase, settings, can } = useAdmin();
   const cc = settings.default_country_code;
   const [rows, setRows] = useState<Req[]>([]);
   const [loading, setLoading] = useState(true);
@@ -290,9 +290,9 @@ export default function RequestsPage() {
                 </div>
               ) : (
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button className="btn-primary" onClick={() => approveContract(c)} disabled={Boolean(busy)}>
+                  {can("requests.decide") && (<button className="btn-primary" onClick={() => approveContract(c)} disabled={Boolean(busy)}>
                     <Check className="size-4" /> اعتماد وإرسال العقد
-                  </button>
+                  </button>)}
                   {c.pdf_path && (
                     <button
                       className="btn-outline"
@@ -301,9 +301,9 @@ export default function RequestsPage() {
                       <FileText className="size-4" /> عرض العقد
                     </button>
                   )}
-                  <button className="btn-outline text-red-600" onClick={() => setRejecting({ id: c.id, reason: "" })} disabled={Boolean(busy)}>
+                  {can("requests.decide") && (<button className="btn-outline text-red-600" onClick={() => setRejecting({ id: c.id, reason: "" })} disabled={Boolean(busy)}>
                     <X className="size-4" /> رفض
-                  </button>
+                  </button>)}
                 </div>
               )}
             </div>
@@ -369,6 +369,7 @@ export default function RequestsPage() {
               {r.admin_note && <p className="mt-2 text-sm text-red-700">سبب الرفض: {r.admin_note}</p>}
 
               {r.status === "pending" &&
+                can("requests.decide") &&
                 (busy?.id === r.id ? (
                   <p className="mt-3 flex items-center gap-2 text-sm text-gray-600">
                     <Loader2 className="size-4 animate-spin" /> {busy.step}

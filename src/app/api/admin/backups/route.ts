@@ -6,7 +6,7 @@ import { listObjects, signObjectToken } from "@/lib/storage/server";
 
 /** النسخ الاحتياطية اليومية لقاعدة البيانات: عرض القائمة وروابط التنزيل، وتشغيل نسخة الآن */
 export async function GET() {
-  if (!(await requireAdmin())) return errorJson("غير مصرح", 401);
+  if (!(await requireAdmin("backups.manage"))) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   try {
     const files = (await listObjects("backups", "db/")).filter((f) => f.path.endsWith(".dump") || f.path.endsWith(".backup.json.gz")).reverse();
     const backups = await Promise.all(
@@ -27,7 +27,7 @@ export async function GET() {
 }
 
 export async function POST() {
-  if (!(await requireAdmin())) return errorJson("غير مصرح", 401);
+  if (!(await requireAdmin("backups.manage"))) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   try {
     await enqueue("backup", {}, { dedupeKey: `backup:manual:${new Date().toISOString().slice(0, 16)}`, maxAttempts: 1 });
     return json({ ok: true });

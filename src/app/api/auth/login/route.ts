@@ -17,9 +17,9 @@ export async function POST(req: Request) {
   const password = b?.password ?? "";
   if (!email || !password) return errorJson("أدخل البريد وكلمة المرور");
 
-  let rows: Array<{ user_id: string; email: string; password_hash: string }> = [];
+  let rows: Array<{ user_id: string; email: string; password_hash: string; is_active: boolean }> = [];
   try {
-    rows = await query(`select user_id, email, password_hash from admins where lower(email) = $1`, [email]);
+    rows = await query(`select user_id, email, password_hash, is_active from admins where lower(email) = $1`, [email]);
   } catch (e) {
     return errorJson("تعذر الاتصال بقاعدة البيانات: " + (e as Error).message, 500);
   }
@@ -30,6 +30,8 @@ export async function POST(req: Request) {
     return errorJson("البريد الإلكتروني أو كلمة المرور غير صحيحة", 401);
   }
   attempts.delete(ip);
+  if (!u.is_active) return errorJson("هذا الحساب موقوف. راجع مدير المنصة", 403);
+  await query(`update admins set last_login_at = now() where user_id = $1`, [u.user_id]);
   const token = await createSessionToken({ id: u.user_id, email: u.email });
   (await cookies()).set(SESSION_COOKIE, token, sessionCookieOptions);
   return json({ ok: true });

@@ -16,7 +16,7 @@ interface RoleRow extends JobRole {
 }
 
 export default function RolesPage() {
-  const { supabase } = useAdmin();
+  const { supabase, can } = useAdmin();
   const [roles, setRoles] = useState<RoleRow[]>([]);
   const [counts, setCounts] = useState<Map<string, number>>(new Map());
   const [loading, setLoading] = useState(true);
@@ -96,9 +96,11 @@ export default function RolesPage() {
         title="الوظائف وقوالب العقود"
         subtitle="لكل وظيفة عقد خاص ومجلد أرشفة مستقل"
         actions={
-          <button className="btn-primary" onClick={() => setEditing({ is_active: true, sort_order: roles.length + 1 })}>
-            <Plus className="size-4" /> وظيفة جديدة
-          </button>
+          can("roles.edit") && (
+            <button className="btn-primary" onClick={() => setEditing({ is_active: true, sort_order: roles.length + 1 })}>
+              <Plus className="size-4" /> وظيفة جديدة
+            </button>
+          )
         }
       />
       {loading ? (
@@ -143,16 +145,18 @@ export default function RolesPage() {
                   {t?.background_path && <span className="badge bg-blue-50 text-blue-700">كليشة</span>}
                 </div>
                 {t && <p className="mt-2 text-[11px] text-gray-400">آخر تعديل: {formatDateTime(t.updated_at)}</p>}
-                <div className="mt-4 flex gap-2 border-t border-gray-100 pt-3">
-                  <Link href={`/admin/roles/template?role=${r.id}`} className="btn-primary flex-1 py-2 text-xs">
-                    <FileText className="size-4" /> تحرير العقد
-                  </Link>
-                  <button className="btn-outline px-3 py-2" onClick={() => setEditing(r)} aria-label="تعديل">
+                <div className={cn("mt-4 flex gap-2 border-t border-gray-100 pt-3", !can(["roles.edit", "roles.delete"]) && "hidden")}>
+                  {can("roles.edit") && (
+                    <Link href={`/admin/roles/template?role=${r.id}`} className="btn-primary flex-1 py-2 text-xs">
+                      <FileText className="size-4" /> تحرير العقد
+                    </Link>
+                  )}
+                  {can("roles.edit") && (<button className="btn-outline px-3 py-2" onClick={() => setEditing(r)} aria-label="تعديل">
                     <Pencil className="size-4" />
-                  </button>
-                  <button className="btn-outline px-3 py-2 text-red-600" onClick={() => remove(r)} aria-label="حذف">
+                  </button>)}
+                  {can("roles.delete") && (<button className="btn-outline px-3 py-2 text-red-600" onClick={() => remove(r)} aria-label="حذف">
                     <Trash2 className="size-4" />
-                  </button>
+                  </button>)}
                 </div>
               </div>
             );

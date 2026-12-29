@@ -9,7 +9,7 @@ import { trackingWhere } from "@/lib/tracking";
  * تُضاف المهام إلى الطابور وتُرسل في الخلفية بمعدل رسالة كل ثانية مع إعادة المحاولة عند الفشل.
  */
 export async function POST(req: Request) {
-  if (!(await requireAdmin())) return errorJson("غير مصرح", 401);
+  if (!(await requireAdmin("messages.send"))) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   try {
     const b = (await req.json().catch(() => ({}))) as { q?: string; role?: string; status?: string };
     const settings = await loadSettings();

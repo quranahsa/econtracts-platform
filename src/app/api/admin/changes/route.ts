@@ -9,7 +9,7 @@ import { errorJson, json } from "@/lib/server-data";
 const ALLOWED = new Set(["contracts", "employees", "edit_requests"]);
 
 export async function GET(req: Request) {
-  if (!(await requireAdmin())) return errorJson("غير مصرح", 401);
+  if (!(await requireAdmin("any"))) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   const tables = (new URL(req.url).searchParams.get("t") ?? "")
     .split(",")
     .filter((t) => ALLOWED.has(t))

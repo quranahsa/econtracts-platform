@@ -1,10 +1,9 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import AdminsCard from "@/components/admin/AdminsCard";
 import BackupsCard from "@/components/admin/BackupsCard";
 import SanadCard from "@/components/admin/SanadCard";
-import { Building2, ImagePlus, Loader2, MessageCircle, Save, Send, ShieldCheck, Trash2 } from "lucide-react";
+import { Building2, ChevronLeft, ImagePlus, Loader2, MessageCircle, Save, Send, ShieldCheck, Trash2, Users } from "lucide-react";
 import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
 import { toast } from "@/components/admin/toast";
 import { confirmDialog } from "@/components/admin/confirm";
@@ -83,7 +82,19 @@ const PRESETS: Preset[] = [
 ];
 
 export default function SettingsPage() {
-  const { supabase, settings, reloadSettings } = useAdmin();
+  const { can } = useAdmin();
+  // من يملك صلاحية النسخ الاحتياطية فقط لا تظهر له بقية الإعدادات
+  if (can("settings.manage")) return <SettingsForm />;
+  return (
+    <div className="max-w-3xl">
+      <PageHeader title="الإعدادات" />
+      <BackupsCard />
+    </div>
+  );
+}
+
+function SettingsForm() {
+  const { supabase, settings, reloadSettings, access, can } = useAdmin();
   const [s, setS] = useState<AppSettings>(settings);
   const [saving, setSaving] = useState(false);
   const [testPhone, setTestPhone] = useState("");
@@ -410,14 +421,21 @@ export default function SettingsPage() {
           {testResult && <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-gray-50 p-2 text-xs text-gray-700" dir="ltr">{testResult}</pre>}
         </div>
       </Section>
-      <AdminsCard />
-      <BackupsCard />
-      <p className="text-xs text-gray-500">
-        نقل البيانات من المنصة القديمة (Supabase):{" "}
-        <Link href="/admin/migrate" className="text-brand-600 underline">
-          صفحة النقل
+      {access.is_super && (
+        <Link href="/admin/users" className="card mb-4 flex items-center gap-2 p-5 font-bold text-gray-900 hover:bg-gray-50">
+          <Users className="size-5 text-brand-600" /> <span className="flex-1">المستخدمون وصلاحياتهم</span>
+          <ChevronLeft className="size-5 text-gray-400" />
         </Link>
-      </p>
+      )}
+      {can("backups.manage") && <BackupsCard />}
+      {access.is_super && (
+        <p className="text-xs text-gray-500">
+          نقل البيانات من المنصة القديمة (Supabase):{" "}
+          <Link href="/admin/migrate" className="text-brand-600 underline">
+            صفحة النقل
+          </Link>
+        </p>
+      )}
     </div>
   );
 }

@@ -32,7 +32,7 @@ const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
 /** جلب أرقام الإرسال والقوالب المعتمدة من حساب سند */
 export async function POST(req: Request) {
-  if (!(await requireAdmin())) return errorJson("غير مصرح", 401);
+  if (!(await requireAdmin("settings.manage"))) return errorJson("انتهت الجلسة أو ليس لديك صلاحية لهذا الإجراء", 403);
   const b = (await req.json().catch(() => ({}))) as { token?: unknown };
   try {
     const token = (typeof b.token === "string" && b.token.trim()) || (await loadSettings()).whatsapp_token?.trim();

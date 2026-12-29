@@ -102,7 +102,7 @@ function detectColumns(header: unknown[]): Record<keyof typeof ALIASES, number> 
 }
 
 export default function EmployeesPage() {
-  const { supabase, settings } = useAdmin();
+  const { supabase, settings, can } = useAdmin();
   const cc = settings.default_country_code;
   const [roles, setRoles] = useState<JobRole[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -291,7 +291,7 @@ export default function EmployeesPage() {
     setImporting("جارٍ تجهيز الوظائف…");
     try {
       const roleIdByName = new Map(roles.map((r) => [normRole(r.name), r.id]));
-      if (createRoles && summary.newRoles.length) {
+      if (createRoles && can("roles.edit") && summary.newRoles.length) {
         const maxOrder = Math.max(0, ...roles.map((r) => r.sort_order));
         const { data, error } = await supabase
           .from("job_roles")
@@ -473,13 +473,16 @@ export default function EmployeesPage() {
         title="الموظفون"
         subtitle="استيراد قائمة المستهدفين من Excel/CSV وإدارتها"
         actions={
-          <button className="btn-primary" onClick={() => setEditing({ role_id: roles[0]?.id })}>
-            <Plus className="size-4" /> إضافة موظف
-          </button>
+          can("employees.edit") && (
+            <button className="btn-primary" onClick={() => setEditing({ role_id: roles[0]?.id })}>
+              <Plus className="size-4" /> إضافة موظف
+            </button>
+          )
         }
       />
 
       {/* الاستيراد */}
+      {can("employees.import") && (
       <section className="card p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -526,9 +529,14 @@ export default function EmployeesPage() {
             </div>
             {summary.newRoles.length > 0 && (
               <label className="mt-3 flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
-                <input type="checkbox" className="mt-1 accent-brand-600" checked={createRoles} onChange={(e) => setCreateRoles(e.target.checked)} />
+                {can("roles.edit") && (
+                  <input type="checkbox" className="mt-1 accent-brand-600" checked={createRoles} onChange={(e) => setCreateRoles(e.target.checked)} />
+                )}
                 <span>
-                  وظائف غير موجودة: <b>{summary.newRoles.join("، ")}</b> — إنشاؤها تلقائياً (بقالب عقد افتراضي يمكنك تعديله لاحقاً)
+                  وظائف غير موجودة: <b>{summary.newRoles.join("، ")}</b> —{" "}
+                  {can("roles.edit")
+                    ? "إنشاؤها تلقائياً (بقالب عقد افتراضي يمكنك تعديله لاحقاً)"
+                    : "سيُستورد أصحابها بدون وظيفة لأن حسابك لا يملك صلاحية إضافة الوظائف"}
                 </span>
               </label>
             )}
@@ -603,6 +611,7 @@ export default function EmployeesPage() {
           </div>
         )}
       </section>
+      )}
 
       {/* القائمة */}
       <section className="card mt-4 overflow-hidden">
@@ -669,7 +678,7 @@ export default function EmployeesPage() {
                   {missing.length > 0 && <p className="mt-0.5 text-xs font-medium text-amber-700">ناقص: {missing.join("، ")}</p>}
                 </div>
                 <div className="flex shrink-0 gap-1">
-                  {missing.length > 0 && (
+                  {missing.length > 0 && can("messages.send") && (
                     <button
                       className="btn-ghost p-2 text-[#128C7E] disabled:opacity-30"
                       onClick={() => askToComplete(e)}
@@ -680,7 +689,7 @@ export default function EmployeesPage() {
                       <WhatsAppIcon className="size-4" />
                     </button>
                   )}
-                  <button
+                  {can("employees.edit") && (<button
                     className="btn-ghost p-2 disabled:opacity-30"
                     onClick={() => editLink(e)}
                     disabled={!e.phone}
@@ -688,13 +697,13 @@ export default function EmployeesPage() {
                     title="إرسال رابط للموظف ليعدّل بياناته مباشرة"
                   >
                     <Link2 className="size-4" />
-                  </button>
-                  <button className="btn-ghost p-2" onClick={() => setEditing({ ...e, phone: displayPhone(e.phone ?? "", cc), email: e.email ?? "" })} aria-label="تعديل">
+                  </button>)}
+                  {can("employees.edit") && (<button className="btn-ghost p-2" onClick={() => setEditing({ ...e, phone: displayPhone(e.phone ?? "", cc), email: e.email ?? "" })} aria-label="تعديل">
                     <Pencil className="size-4" />
-                  </button>
-                  <button className="btn-ghost p-2 text-red-600" onClick={() => remove(e)} aria-label="حذف">
+                  </button>)}
+                  {can("employees.delete") && (<button className="btn-ghost p-2 text-red-600" onClick={() => remove(e)} aria-label="حذف">
                     <Trash2 className="size-4" />
-                  </button>
+                  </button>)}
                 </div>
               </li>
               );
