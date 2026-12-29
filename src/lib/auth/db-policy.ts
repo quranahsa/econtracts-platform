@@ -86,7 +86,10 @@ function canWrite(a: Access, plan: QueryPlan): boolean {
       if (action === "delete") return can("archive.delete");
       return action === "update" && can("archive.edit") && keys.every((k) => CONTRACT_EDITABLE.has(k));
     case "app_settings":
-      return action === "update" && can("settings.manage");
+      if (action !== "update") return false;
+      // المتغيرات الخاصة تُدار من محرر العقد
+      if (keys.length > 0 && keys.every((k) => k === "contract_variables")) return can(["settings.manage", "roles.edit"]);
+      return can("settings.manage");
     default:
       return false;
   }

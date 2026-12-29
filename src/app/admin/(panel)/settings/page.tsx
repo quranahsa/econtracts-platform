@@ -128,8 +128,9 @@ function SettingsForm() {
     if (validateContactNumber(next.contact_men ?? "")) return fail("رقم تواصل الرجال غير صحيح");
     if (validateContactNumber(next.contact_women ?? "")) return fail("رقم تواصل النساء غير صحيح");
     setSaving(true);
+    // متغيرات العقد تُدار من محرر العقد، فلا تُرسل من هنا حتى لا تُستبدل بنسخة قديمة
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { id, ...rest } = next;
+    const { id, contract_variables, ...rest } = next;
     const { error } = await supabase
       .from("app_settings")
       .update({ ...rest, public_base_url: rest.public_base_url || null, whatsapp_text_endpoint: rest.whatsapp_text_endpoint?.trim() || null })

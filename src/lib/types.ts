@@ -30,6 +30,12 @@ export interface ContractTemplate {
   updated_at: string;
 }
 
+/** متغير تضيفه الإدارة: يُستبدل {{key}} بالقيمة نفسها في كل العقود */
+export interface ContractVariable {
+  key: string;
+  value: string;
+}
+
 export interface AppSettings {
   id: number;
   org_name: string;
@@ -54,6 +60,7 @@ export interface AppSettings {
   logo_on_contract?: boolean;
   contact_men?: string | null;
   contact_women?: string | null;
+  contract_variables?: ContractVariable[];
 }
 
 export interface EmployeeStatusRow {

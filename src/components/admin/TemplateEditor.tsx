@@ -29,6 +29,7 @@ import {
   type PublicTemplate,
   type SignatureBox,
 } from "@/lib/types";
+import { expandCustomVariables } from "@/lib/custom-variables";
 import { buildContractVars, cn } from "@/lib/utils";
 
 interface LocalPdf {
@@ -290,7 +291,7 @@ export default function TemplateEditor() {
         id: tpl.id,
         mode: tpl.mode,
         title: tpl.title,
-        body_html: tpl.body_html,
+        body_html: expandCustomVariables(tpl.body_html, settings.contract_variables),
         margins: tpl.margins,
         font_size: tpl.font_size,
         signature_box: tpl.signature_box,
@@ -304,7 +305,7 @@ export default function TemplateEditor() {
           settings.logo_on_contract !== false && tpl.mode === "editor" && !bgUrl ? logoUrl(settings) : null,
       });
     }, 900);
-  }, [tpl, bgUrl, pageUrls, settings.logo_path, settings.logo_on_contract]);
+  }, [tpl, bgUrl, pageUrls, settings.logo_path, settings.logo_on_contract, settings.contract_variables]);
 
   const vars = useMemo(
     () =>
@@ -420,7 +421,7 @@ export default function TemplateEditor() {
                 </div>
                 <RichEditor value={tpl.body_html} onChange={(h) => update("body_html", h)} fontSize={tpl.font_size} />
                 <p className="text-xs text-gray-500">
-                  المتغيرات بين {"{{ }}"} تُستبدل تلقائياً ببيانات الموظف. استخدم {"{{التوقيع}}"} لتحديد موضع التوقيع داخل النص، وإلا يُضاف أسفل العقد.
+                  المتغيرات بين {"{{ }}"} تُستبدل تلقائياً ببيانات الموظف. لإضافة متغير بقيمة تحددها أنت اضغط «متغيراتي». استخدم {"{{التوقيع}}"} لتحديد موضع التوقيع داخل النص، وإلا يُضاف أسفل العقد.
                 </p>
               </>
             ) : (

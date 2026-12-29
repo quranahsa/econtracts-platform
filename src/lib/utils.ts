@@ -149,6 +149,7 @@ export const CONTRACT_VARIABLES = [
   { key: "البريد", label: "البريد الإلكتروني" },
   { key: "العنوان_الوطني", label: "العنوان الوطني المختصر" },
   { key: "الوظيفة", label: "الوظيفة" },
+  { key: "اليوم", label: "اسم يوم التوقيع (مثل: الثلاثاء)" },
   { key: "التاريخ", label: "التاريخ الميلادي" },
   { key: "التاريخ_الهجري", label: "التاريخ الهجري" },
   { key: "السنة", label: "سنة العقد" },
@@ -176,6 +177,11 @@ export function formatGregorian(d = new Date()): string {
   } catch {
     return d.toISOString().slice(0, 10);
   }
+}
+
+/** اسم اليوم: الثلاثاء */
+export function formatWeekday(d = new Date()): string {
+  return new Intl.DateTimeFormat("ar-SA-u-ca-gregory-nu-latn", { weekday: "long" }).format(d);
 }
 
 export function formatHijri(d = new Date()): string {
@@ -222,6 +228,7 @@ export function buildContractVars(p: {
     البريد: p.email ?? "",
     العنوان_الوطني: p.nationalAddress ?? "",
     الوظيفة: p.role,
+    اليوم: formatWeekday(date),
     التاريخ: formatGregorian(date),
     التاريخ_الهجري: formatHijri(date),
     السنة: String(p.year),

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlignCenter,
   AlignJustify,
@@ -12,6 +12,7 @@ import {
   List,
   ListOrdered,
   Pilcrow,
+  Plus,
   Redo2,
   RemoveFormatting,
   Underline,
@@ -19,6 +20,8 @@ import {
 } from "lucide-react";
 import { CONTRACT_VARIABLES } from "@/lib/utils";
 import { sanitizeHtml } from "@/lib/contract-engine";
+import CustomVariablesModal from "./CustomVariablesModal";
+import { useAdmin } from "./AdminShell";
 
 interface Props {
   value: string;
@@ -31,6 +34,8 @@ interface Props {
  * يحفظ HTML يتم دمج المتغيرات فيه وقت التوقيع.
  */
 export default function RichEditor({ value, onChange, fontSize = 15 }: Props) {
+  const { settings } = useAdmin();
+  const [managing, setManaging] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const lastHtml = useRef<string>("");
   const savedRange = useRef<Range | null>(null);
@@ -124,6 +129,26 @@ export default function RichEditor({ value, onChange, fontSize = 15 }: Props) {
             {`{{${v.key}}}`}
           </button>
         ))}
+        {(settings.contract_variables ?? []).map((v) => (
+          <button
+            key={"c:" + v.key}
+            type="button"
+            title={v.value}
+            className="rounded-md border border-brand-300 bg-white px-2 py-0.5 text-xs font-medium text-brand-700 hover:bg-brand-50"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => insertVariable(v.key)}
+          >
+            {`{{${v.key}}}`}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 rounded-md bg-brand-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-brand-700"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setManaging(true)}
+        >
+          <Plus className="size-3.5" /> متغيراتي
+        </button>
       </div>
       <div
         ref={ref}
@@ -149,6 +174,7 @@ export default function RichEditor({ value, onChange, fontSize = 15 }: Props) {
           }
         }}
       />
+      {managing && <CustomVariablesModal currentHtml={value} onClose={() => setManaging(false)} />}
     </div>
   );
 }

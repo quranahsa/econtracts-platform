@@ -165,6 +165,7 @@ alter table public.app_settings add column if not exists logo_on_contract boolea
 alter table public.app_settings add column if not exists whatsapp_text_body_template text not null default '{"phone":"{{phone}}","message":"{{message}}"}';
 alter table public.app_settings add column if not exists contact_men text;                     -- رقم تواصل الرجال (صفحة التوقيع والرئيسية)
 alter table public.app_settings add column if not exists contact_women text;                   -- رقم تواصل النساء
+alter table public.app_settings add column if not exists contract_variables jsonb not null default '[]'::jsonb; -- متغيرات العقد الخاصة: [{key, value}]
 insert into public.app_settings (id) values (1) on conflict (id) do nothing;
 
 -- ---------------------------------------------------------------------

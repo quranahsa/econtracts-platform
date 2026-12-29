@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { errorJson, isUuid, json, loadRoleWithTemplate, loadSettings, newSecret, sha256 } from "@/lib/server-data";
+import { templateVersion, usedVariables } from "@/lib/custom-variables";
 import { getServiceSupabase } from "@/lib/supabase/server";
 import { BUCKET_SIGNED } from "@/lib/types";
 import { directPutUrl } from "@/lib/storage/server";
@@ -104,7 +105,7 @@ export async function POST(req: Request) {
 
     const template = role.contract_templates;
     if (!template) return errorJson("لا يوجد عقد لهذه الوظيفة", 404);
-    if (b.template_version && b.template_version !== template.updated_at) {
+    if (b.template_version && b.template_version !== templateVersion(template, settings.contract_variables)) {
       return errorJson("تم تحديث نص العقد من قبل الإدارة، يرجى تحديث الصفحة ومراجعة العقد من جديد", 409);
     }
 
@@ -177,6 +178,8 @@ export async function POST(req: Request) {
           mode: template.mode,
           body_html: template.body_html,
           updated_at: template.updated_at,
+          // قيم المتغيرات الخاصة وقت التوقيع (لإعادة توليد الملف بنفس النص)
+          variables: usedVariables(template.body_html, settings.contract_variables),
         },
         upload_secret_hash: sha256(secret),
         ip_address: (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || null,

@@ -1,4 +1,5 @@
 /** تحويل قالب العقد إلى الصيغة العامة (روابط الأصول عبر /api/sign/asset) — مشترك بين الخادم والمتصفح */
+import { expandCustomVariables, templateVersion } from "./custom-variables";
 import type { AppSettings, ContractTemplate, PublicTemplate } from "./types";
 
 export const DEFAULT_LOGO = "/brand-logo.png";
@@ -8,13 +9,13 @@ export function logoUrl(settings: Pick<AppSettings, "logo_path">): string {
   return settings.logo_path ? `/api/sign/asset?kind=logo&v=${encodeURIComponent(settings.logo_path)}` : DEFAULT_LOGO;
 }
 
-export function toPublicTemplate(t: ContractTemplate, settings?: Pick<AppSettings, "logo_path" | "logo_on_contract">): PublicTemplate {
+export function toPublicTemplate(t: ContractTemplate, settings?: Pick<AppSettings, "logo_path" | "logo_on_contract" | "contract_variables">): PublicTemplate {
   const v = encodeURIComponent(t.updated_at);
   return {
     id: t.id,
     mode: t.mode,
     title: t.title,
-    body_html: t.body_html,
+    body_html: expandCustomVariables(t.body_html, settings?.contract_variables),
     margins: t.margins,
     font_size: t.font_size,
     signature_box: t.signature_box,
@@ -25,7 +26,7 @@ export function toPublicTemplate(t: ContractTemplate, settings?: Pick<AppSetting
     page_urls: (t.pdf_page_paths ?? []).map(
       (_, i) => `/api/sign/asset?template=${t.id}&kind=page&i=${i}&v=${v}`,
     ),
-    version: t.updated_at,
+    version: templateVersion(t, settings?.contract_variables),
     logo_url:
       settings?.logo_on_contract !== false && t.mode === "editor" && !t.background_path && settings
         ? logoUrl(settings)

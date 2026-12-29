@@ -2,7 +2,7 @@ import "server-only";
 import type { DbClient as SupabaseClient } from "@/lib/db/client-types";
 import { newSecret, sha256 } from "./server-data";
 import { toPublicTemplate } from "./template-public";
-import { BUCKET_SIGNED, type AppSettings, type ContractTemplate, type PublicTemplate } from "./types";
+import { BUCKET_SIGNED, type AppSettings, type ContractVariable, type ContractTemplate, type PublicTemplate } from "./types";
 import {
   contractFileName,
   fillVariables,
@@ -76,7 +76,8 @@ export async function applyEdit(
   // إعادة توليد الملف ممكنة فقط إذا كان القالب كما هو وقت التوقيع
   if (!c.template_id || !c.signature_path || !c.pdf_path || !c.image_path) return { contract: c, regen: null };
   const { data: t } = await sb.from("contract_templates").select("*").eq("id", c.template_id).maybeSingle();
-  const snapVersion = (c.template_snapshot as { updated_at?: string } | null)?.updated_at;
+  const snapshot = c.template_snapshot as { updated_at?: string; variables?: ContractVariable[] } | null;
+  const snapVersion = snapshot?.updated_at;
   if (!t || !snapVersion || (t as ContractTemplate).updated_at !== snapVersion) return { contract: c, regen: null };
   const { data: sig } = await sb.storage.from(BUCKET_SIGNED).download(c.signature_path);
   if (!sig) return { contract: c, regen: null };
@@ -91,7 +92,7 @@ export async function applyEdit(
   return {
     contract: c,
     regen: {
-      template: toPublicTemplate(t as ContractTemplate, settings),
+      template: toPublicTemplate(t as ContractTemplate, { ...settings, contract_variables: snapshot?.variables ?? [] }),
       signature_data_url: `data:${sig.type || "image/png"};base64,${b64}`,
       signed_at: c.signed_at,
       year: c.contract_year,
