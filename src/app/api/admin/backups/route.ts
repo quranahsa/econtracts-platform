@@ -8,7 +8,7 @@ import { listObjects, signObjectToken } from "@/lib/storage/server";
 export async function GET() {
   if (!(await requireAdmin())) return errorJson("غير مصرح", 401);
   try {
-    const files = (await listObjects("backups", "db/")).filter((f) => f.path.endsWith(".dump")).reverse();
+    const files = (await listObjects("backups", "db/")).filter((f) => f.path.endsWith(".dump") || f.path.endsWith(".backup.json.gz")).reverse();
     const backups = await Promise.all(
       files.slice(0, 30).map(async (f) => ({
         name: f.path.split("/").pop(),

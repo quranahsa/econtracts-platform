@@ -6,7 +6,7 @@ import { enqueue, registerJob, runJobsOnce } from "@/lib/jobs";
 import { deliverSignedContract, remindEmployee } from "@/lib/notify";
 import { loadSettings } from "@/lib/server-data";
 import { getServiceSupabase } from "@/lib/supabase/server";
-import { deleteObjects, listObjects, putObject, storageDriver } from "@/lib/storage/server";
+import { deleteObjects, listObjects, putObject } from "@/lib/storage/server";
 import { BUCKET_SIGNED } from "@/lib/types";
 import { reportError } from "@/lib/monitoring";
 
@@ -57,13 +57,12 @@ registerJob("cleanup", async () => {
 });
 
 /** نسخة احتياطية كاملة لقاعدة البيانات (pg_dump) تُحفظ في الـ Bucket تحت backups/db/ */
-registerJob("backup", async () => {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL missing");
-  const dump = await new Promise<Buffer>((resolve, reject) => {
+/** نسخة pg_dump (إن كانت الأداة مثبتة في الخادم، كما في بناء Dockerfile) */
+function pgDump(url: string): Promise<Buffer | null> {
+  return new Promise<Buffer | null>((resolve, reject) => {
     const args = ["--format=custom", "--no-owner", "--no-privileges", "--compress=6"];
-    // مع تخزين S3 لا يُستخدم جدول الملفات الداخلي، فلا داعي لنسخ محتواه
-    if (storageDriver() === "s3") args.push("--exclude-table-data=storage_objects");
+    // ملفات العقود لا تدخل في نسخة الجداول (تُحفظ في التخزين)
+    args.push("--exclude-table-data=storage_objects");
     const p = spawn(/*turbopackIgnore: true*/ process.env.PG_DUMP_PATH || "pg_dump", [...args, `--dbname=${url}`], {
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -71,12 +70,42 @@ registerJob("backup", async () => {
     let err = "";
     p.stdout.on("data", (d: Buffer) => out.push(d));
     p.stderr.on("data", (d: Buffer) => (err += d.toString()));
-    p.on("error", (e) => reject(new Error("pg_dump غير متوفر في الخادم: " + e.message)));
-    p.on("close", (code) => (code === 0 ? resolve(Buffer.concat(out)) : reject(new Error(`pg_dump exit ${code}: ${err.slice(0, 500)}`))));
+    // الأداة غير مثبتة: نرجع null لاستخدام النسخة البديلة
+    p.on("error", (e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? resolve(null) : reject(e)));
+    p.on("close", (code) => {
+      if (code === 0) resolve(Buffer.concat(out));
+      else if (code !== null) reject(new Error(`pg_dump exit ${code}: ${err.slice(0, 500)}`));
+    });
   });
+}
+
+/**
+ * نسخة بديلة بدون pg_dump: كل جداول المنصة بصيغة JSON مضغوطة (gzip).
+ * الاستعادة: لكل جدول  insert into t select * from jsonb_populate_recordset(null::t, '<rows>')
+ */
+async function jsonDump(): Promise<Buffer> {
+  const tables = await query<{ table_name: string }>(
+    `select table_name from information_schema.tables
+      where table_schema = 'public' and table_type = 'BASE TABLE' and table_name not in ('storage_objects', 'jobs')
+      order by table_name`,
+  );
+  const data: Record<string, unknown[]> = {};
+  for (const { table_name } of tables) {
+    const r = await query<{ rows: unknown[] | null }>(`select json_agg(t) as rows from "${table_name.replace(/"/g, '""')}" t`);
+    data[table_name] = r[0]?.rows ?? [];
+  }
+  return gzipSync(JSON.stringify({ format: "econtracts-json-v1", created_at: new Date().toISOString(), tables: data }));
+}
+
+/** نسخة احتياطية كاملة لجداول قاعدة البيانات تُحفظ في التخزين تحت backups/db/ */
+registerJob("backup", async () => {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL missing");
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  await putObject("backups", `db/econtracts-${stamp}.dump`, new Uint8Array(dump), "application/octet-stream");
-  // ملف صغير يصف النسخة (للتحقق السريع)
+  const dump = await pgDump(url);
+  const file = dump ? `db/econtracts-${stamp}.dump` : `db/econtracts-${stamp}.backup.json.gz`;
+  const body = dump ?? (await jsonDump());
+  await putObject("backups", file, new Uint8Array(body), dump ? "application/octet-stream" : "application/gzip");
   const counts = await query<{ t: string; n: number }>(
     `select 'employees' as t, count(*) as n from employees union all
      select 'contracts', count(*) from contracts union all
@@ -85,10 +114,10 @@ registerJob("backup", async () => {
   await putObject(
     "backups",
     `db/econtracts-${stamp}.json.gz`,
-    new Uint8Array(gzipSync(JSON.stringify({ created_at: new Date().toISOString(), bytes: dump.byteLength, counts }))),
+    new Uint8Array(gzipSync(JSON.stringify({ created_at: new Date().toISOString(), file, bytes: body.byteLength, counts }))),
     "application/gzip",
   );
-  console.log(`[backup] ${dump.byteLength} bytes`);
+  console.log(`[backup] ${file} ${body.byteLength} bytes`);
 });
 
 // ---------------------------------------------------------------------------

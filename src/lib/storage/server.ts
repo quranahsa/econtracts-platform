@@ -107,26 +107,34 @@ export async function directPutUrl(bucket: string, path: string, ttl = 2 * 60 * 
 
 /** قائمة الملفات تحت مجلد (للنسخ الاحتياطية) */
 export async function listObjects(bucket: string, dir: string): Promise<Array<{ path: string; size: number; modified: string }>> {
+  // الملفات المحفوظة داخل قاعدة البيانات (التخزين الافتراضي، أو عند رفض الـ Bucket)
+  const rows = await query<{ path: string; size: number; updated_at: string }>(
+    `select path, size, updated_at from storage_objects where bucket = $1 and path like $2 order by path`,
+    [bucket, dir.replace(/[%_\\]/g, "\\$&") + "%"],
+  );
+  const out = new Map(rows.map((r) => [r.path, { path: r.path, size: r.size, modified: r.updated_at }]));
   const client = s3();
-  if (!client) {
-    const rows = await query<{ path: string; size: number; updated_at: string }>(
-      `select path, size, updated_at from storage_objects where bucket = $1 and path like $2 order by path`,
-      [bucket, dir.replace(/[%_]/g, "\\$&") + "%"],
-    );
-    return rows.map((r) => ({ path: r.path, size: r.size, modified: r.updated_at }));
-  }
-  const prefix = await key(bucket, dir);
-  const strip = (await key(bucket, "")).length;
-  const out: Array<{ path: string; size: number; modified: string }> = [];
-  let token: string | undefined;
-  do {
-    const r = await client.send(new ListObjectsV2Command({ Bucket: process.env.S3_BUCKET, Prefix: prefix, ContinuationToken: token }));
-    for (const o of r.Contents ?? []) {
-      if (o.Key) out.push({ path: o.Key.slice(strip), size: o.Size ?? 0, modified: o.LastModified?.toISOString() ?? "" });
+  if (client) {
+    try {
+      const prefix = await key(bucket, dir);
+      const strip = (await key(bucket, "")).length;
+      let token: string | undefined;
+      do {
+        const r = await client.send(new ListObjectsV2Command({ Bucket: process.env.S3_BUCKET, Prefix: prefix, ContinuationToken: token }));
+        for (const o of r.Contents ?? []) {
+          if (o.Key) {
+            const path = o.Key.slice(strip);
+            out.set(path, { path, size: o.Size ?? 0, modified: o.LastModified?.toISOString() ?? "" });
+          }
+        }
+        token = r.IsTruncated ? r.NextContinuationToken : undefined;
+      } while (token);
+    } catch (e) {
+      if (!isDenied(e)) throw e;
+      logDenied("list", e);
     }
-    token = r.IsTruncated ? r.NextContinuationToken : undefined;
-  } while (token);
-  return out.sort((a, b) => a.path.localeCompare(b.path));
+  }
+  return [...out.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
 
 /**
