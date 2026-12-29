@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 import { poolStats, query } from "@/lib/db/sql";
 import { queueStats } from "@/lib/jobs";
-import { pingStorage, storageDriver } from "@/lib/storage/server";
+import { pingStorage, storageDenied, storageDriver } from "@/lib/storage/server";
 import { whatsappCircuit } from "@/lib/whatsapp";
 import { cacheStats } from "@/lib/cache";
 
@@ -37,7 +37,7 @@ export async function GET(req: Request) {
   const mem = process.memoryUsage();
   const wa = whatsappCircuit();
   const jobsBacklog = jobs.value && jobs.value.oldest_queued_s > 600;
-  const status = !db.ok ? "down" : !storage.ok || wa.open || jobsBacklog ? "degraded" : "ok";
+  const status = !db.ok ? "down" : !storage.ok || storageDenied() || wa.open || jobsBacklog ? "degraded" : "ok";
   return Response.json(
     {
       status,
@@ -45,7 +45,7 @@ export async function GET(req: Request) {
       uptime_s: Math.round((Date.now() - started) / 1000),
       checks: {
         database: { ok: db.ok, latency_ms: db.ms, error: db.error, pool: poolStats() },
-        storage: { ok: storage.ok, driver: storageDriver(), latency_ms: storage.ms, error: storage.error },
+        storage: { ok: storage.ok && !storageDenied(), access_denied: storageDenied(), driver: storageDriver(), latency_ms: storage.ms, error: storage.error },
         jobs: jobs.ok ? { ok: !jobsBacklog, ...jobs.value } : { ok: false, error: jobs.error },
         whatsapp: { ok: !wa.open, circuit_open: wa.open },
       },

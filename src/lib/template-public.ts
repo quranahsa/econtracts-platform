@@ -1,8 +1,11 @@
 /** تحويل قالب العقد إلى الصيغة العامة (روابط الأصول عبر /api/sign/asset) — مشترك بين الخادم والمتصفح */
 import type { AppSettings, ContractTemplate, PublicTemplate } from "./types";
 
-export function logoUrl(settings: Pick<AppSettings, "logo_path">): string | null {
-  return settings.logo_path ? `/api/sign/asset?kind=logo&v=${encodeURIComponent(settings.logo_path)}` : null;
+export const DEFAULT_LOGO = "/brand-logo.png";
+
+export function logoUrl(settings: Pick<AppSettings, "logo_path">): string {
+  // بدون شعار مرفوع: شعار الجمعية المضمّن في المنصة
+  return settings.logo_path ? `/api/sign/asset?kind=logo&v=${encodeURIComponent(settings.logo_path)}` : DEFAULT_LOGO;
 }
 
 export function toPublicTemplate(t: ContractTemplate, settings?: Pick<AppSettings, "logo_path" | "logo_on_contract">): PublicTemplate {

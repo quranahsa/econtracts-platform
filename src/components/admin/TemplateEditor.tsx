@@ -1,4 +1,5 @@
 "use client";
+import { logoUrl } from "@/lib/template-public";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -300,9 +301,7 @@ export default function TemplateEditor() {
         page_urls: pageUrls,
         version: tpl.updated_at,
         logo_url:
-          settings.logo_path && settings.logo_on_contract !== false && tpl.mode === "editor" && !bgUrl
-            ? `/api/sign/asset?kind=logo&v=${encodeURIComponent(settings.logo_path)}`
-            : null,
+          settings.logo_on_contract !== false && tpl.mode === "editor" && !bgUrl ? logoUrl(settings) : null,
       });
     }, 900);
   }, [tpl, bgUrl, pageUrls, settings.logo_path, settings.logo_on_contract]);

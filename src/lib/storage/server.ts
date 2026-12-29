@@ -150,20 +150,26 @@ export function validPath(bucket: string, path: string): boolean {
   return BUCKETS.has(bucket) && !!path && path.length < 500 && !path.includes("..") && !path.startsWith("/");
 }
 
-export async function putObject(bucket: string, path: string, body: Uint8Array, contentType?: string | null) {
-  if (!validPath(bucket, path)) throw new Error("مسار ملف غير صالح");
-  const client = s3();
-  if (client) {
-    await client.send(
-      new PutObjectCommand({
-        Bucket: process.env.S3_BUCKET,
-        Key: await key(bucket, path),
-        Body: body,
-        ContentType: contentType || "application/octet-stream",
-      }),
-    );
-    return;
-  }
+/** رفض صلاحيات من الـ Bucket (مفتاح للقراءة فقط، أو مفتاح لا يخص هذا الـ Bucket) */
+function isDenied(e: unknown): boolean {
+  const err = e as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } };
+  return err?.name === "AccessDenied" || err?.Code === "AccessDenied" || err?.$metadata?.httpStatusCode === 403;
+}
+
+let deniedLogged = false;
+/** هل رفض الـ Bucket عملية منذ تشغيل الخادم؟ (يظهر في /api/health) */
+export function storageDenied(): boolean {
+  return deniedLogged;
+}
+function logDenied(op: string, e: unknown) {
+  if (deniedLogged) return;
+  deniedLogged = true;
+  console.error(
+    `[storage] S3 رفض العملية (${op}): ${(e as Error).message}. تُحفظ الملفات مؤقتاً داخل قاعدة البيانات حتى يُصلح مفتاح الـ Bucket.`,
+  );
+}
+
+async function dbPut(bucket: string, path: string, body: Uint8Array, contentType?: string | null) {
   await query(
     `insert into storage_objects (bucket, path, content_type, data, size) values ($1, $2, $3, $4, $5)
      on conflict (bucket, path) do update set content_type = excluded.content_type, data = excluded.data,
@@ -172,26 +178,55 @@ export async function putObject(bucket: string, path: string, body: Uint8Array, 
   );
 }
 
-export async function getObject(bucket: string, path: string): Promise<{ body: Uint8Array; contentType: string } | null> {
-  if (!validPath(bucket, path)) return null;
-  const client = s3();
-  if (client) {
-    try {
-      const r = await client.send(new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key: await key(bucket, path) }));
-      if (!r.Body) return null;
-      return { body: await r.Body.transformToByteArray(), contentType: r.ContentType || "application/octet-stream" };
-    } catch (e) {
-      const name = (e as { name?: string }).name;
-      if (name === "NoSuchKey" || name === "NotFound") return null;
-      throw e;
-    }
-  }
+async function dbGet(bucket: string, path: string) {
   const rows = await query<{ data: Buffer; content_type: string | null }>(
     `select data, content_type from storage_objects where bucket = $1 and path = $2`,
     [bucket, path],
   );
   if (!rows[0]) return null;
   return { body: new Uint8Array(rows[0].data), contentType: rows[0].content_type || "application/octet-stream" };
+}
+
+/**
+ * يحفظ الملف في الـ Bucket. إن رفض الـ Bucket الكتابة (Access Denied) يُحفظ داخل قاعدة البيانات
+ * حتى لا يتوقف التوقيع، وتُقرأ الملفات لاحقاً من المكانين تلقائياً.
+ */
+export async function putObject(bucket: string, path: string, body: Uint8Array, contentType?: string | null) {
+  if (!validPath(bucket, path)) throw new Error("مسار ملف غير صالح");
+  const client = s3();
+  if (client) {
+    try {
+      await client.send(
+        new PutObjectCommand({
+          Bucket: process.env.S3_BUCKET,
+          Key: await key(bucket, path),
+          Body: body,
+          ContentType: contentType || "application/octet-stream",
+        }),
+      );
+      return;
+    } catch (e) {
+      if (!isDenied(e)) throw e;
+      logDenied("put", e);
+    }
+  }
+  await dbPut(bucket, path, body, contentType);
+}
+
+export async function getObject(bucket: string, path: string): Promise<{ body: Uint8Array; contentType: string } | null> {
+  if (!validPath(bucket, path)) return null;
+  const client = s3();
+  if (client) {
+    try {
+      const r = await client.send(new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key: await key(bucket, path) }));
+      if (r.Body) return { body: await r.Body.transformToByteArray(), contentType: r.ContentType || "application/octet-stream" };
+    } catch (e) {
+      const name = (e as { name?: string }).name;
+      if (name !== "NoSuchKey" && name !== "NotFound" && !isDenied(e)) throw e;
+      if (isDenied(e)) logDenied("get", e);
+    }
+  }
+  return dbGet(bucket, path);
 }
 
 /** هل الملف موجود؟ (بدون تنزيله) */
@@ -204,8 +239,8 @@ export async function objectExists(bucket: string, path: string): Promise<boolea
       return true;
     } catch (e) {
       const err = e as { name?: string; $metadata?: { httpStatusCode?: number } };
-      if (err.name === "NotFound" || err.name === "NoSuchKey" || err.$metadata?.httpStatusCode === 404) return false;
-      throw e;
+      const missing = err.name === "NotFound" || err.name === "NoSuchKey" || err.$metadata?.httpStatusCode === 404;
+      if (!missing && !isDenied(e)) throw e;
     }
   }
   const r = await query(`select 1 from storage_objects where bucket = $1 and path = $2`, [bucket, path]);
@@ -217,17 +252,22 @@ export async function deleteObjects(bucket: string, paths: string[]) {
   if (!list.length) return;
   const client = s3();
   if (client) {
-    const keys = await Promise.all(list.map((p) => key(bucket, p)));
-    for (let i = 0; i < keys.length; i += 1000) {
-      await client.send(
-        new DeleteObjectsCommand({
-          Bucket: process.env.S3_BUCKET,
-          Delete: { Objects: keys.slice(i, i + 1000).map((k) => ({ Key: k })), Quiet: true },
-        }),
-      );
+    try {
+      const keys = await Promise.all(list.map((p) => key(bucket, p)));
+      for (let i = 0; i < keys.length; i += 1000) {
+        await client.send(
+          new DeleteObjectsCommand({
+            Bucket: process.env.S3_BUCKET,
+            Delete: { Objects: keys.slice(i, i + 1000).map((k) => ({ Key: k })), Quiet: true },
+          }),
+        );
+      }
+    } catch (e) {
+      if (!isDenied(e)) throw e;
+      logDenied("delete", e);
     }
-    return;
   }
+  // قد تكون بعض الملفات محفوظة داخل قاعدة البيانات (عند تعذّر الكتابة في الـ Bucket سابقاً)
   await query(`delete from storage_objects where bucket = $1 and path = any($2)`, [bucket, list]);
 }
 
