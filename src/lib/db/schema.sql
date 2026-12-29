@@ -259,12 +259,19 @@ alter table public.employees add column if not exists edit_token_expires_at time
 -- ---------------------------------------------------------------------
 -- 13) بيانات أولية: وظائف افتراضية مع قالب عقد نموذجي
 -- ---------------------------------------------------------------------
-insert into public.job_roles (name, folder_name, slug, sort_order) values
-  ('معلم',  'المعلمين',  'teachers',    1),
-  ('مشرف',  'المشرفين',  'supervisors', 2),
-  ('إداري', 'الإداريين', 'admins',      3)
-on conflict (name) do nothing;
-
+-- تُضاف مرة واحدة فقط على قاعدة فارغة، ولا تمس الوظائف الموجودة (حتى لو عُدّلت أسماؤها)
+with seeded as (
+  insert into public.job_roles (name, folder_name, slug, sort_order)
+  select v.name, v.folder_name, v.slug, v.sort_order
+  from (values
+    ('معلم',  'المعلمين',  'teachers',    1),
+    ('مشرف',  'المشرفين',  'supervisors', 2),
+    ('إداري', 'الإداريين', 'admins',      3)
+  ) as v(name, folder_name, slug, sort_order)
+  where not exists (select 1 from public.job_roles)
+  on conflict do nothing
+  returning id, name
+)
 insert into public.contract_templates (role_id, title, body_html)
 select r.id,
        'عقد عمل — ' || r.name,
@@ -277,7 +284,7 @@ select r.id,
     || '<li>يلتزم الطرف الثاني بأداء المهام المسندة إليه بأمانة وإخلاص.</li>'
     || '<li>يلتزم الطرف الثاني بأنظمة ولوائح الجمعية.</li>'
     || '<li>تسري أحكام نظام العمل فيما لم يرد به نص في هذا العقد.</li></ol>'
-from public.job_roles r
+from seeded r
 on conflict (role_id) do nothing;
 
 -- ---------------------------------------------------------------------

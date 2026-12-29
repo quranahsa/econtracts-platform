@@ -58,7 +58,14 @@ export async function pingStorage(): Promise<void> {
     await query("select 1 from storage_objects limit 1");
     return;
   }
-  await client.send(new HeadBucketCommand({ Bucket: process.env.S3_BUCKET }), { abortSignal: AbortSignal.timeout(5_000) });
+  try {
+    await client.send(new HeadBucketCommand({ Bucket: process.env.S3_BUCKET }), { abortSignal: AbortSignal.timeout(5_000) });
+  } catch (e) {
+    const code = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    if (code === 403) throw new Error("Access Denied (403): تحقق من صلاحية مفتاح الـ Bucket واسمه");
+    if (code === 404) throw new Error("Bucket غير موجود (404): تحقق من S3_BUCKET");
+    throw e;
+  }
 }
 
 /**
