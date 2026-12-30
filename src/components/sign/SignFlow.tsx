@@ -23,6 +23,7 @@ import EditByLink from "./EditByLink";
 import ContactNumbers from "@/components/ContactNumbers";
 import { WhatsAppIcon } from "@/components/WhatsAppIcon";
 import ContractPreview from "@/components/ContractPreview";
+import { fetchJson } from "@/lib/fetch-json";
 import { getBrowserSupabase } from "@/lib/supabase/client";
 import {
   downloadBlob,
@@ -90,15 +91,15 @@ interface DoneState {
 
 const FIELD_EXAMPLES: Record<string, string> = { الجنسية: "مثال: سعودي", تاريخ_الميلاد: "مثال: 1410/05/12 هـ" };
 
-async function api<T>(url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, {
+async function api<T>(url: string, body?: unknown, retry = false): Promise<T> {
+  const init: RequestInit = {
     method: body === undefined ? "GET" : "POST",
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error ?? "حدث خطأ غير متوقع"), { data, status: res.status });
+  };
+  const { ok, status, data } = await fetchJson(url, init, { retry });
+  if (!ok) throw Object.assign(new Error((data.error as string) ?? `حدث خطأ غير متوقع (${status})`), { data, status });
   return data as T;
 }
 
@@ -212,7 +213,7 @@ export default function SignFlow() {
   };
 
   useEffect(() => {
-    api<PublicConfig>("/api/sign/config")
+    api<PublicConfig>("/api/sign/config", undefined, true)
       .then(setConfig)
       .catch((e) => setConfigError(e.message));
   }, []);
@@ -220,7 +221,7 @@ export default function SignFlow() {
   // الدخول عبر الرابط الشخصي
   useEffect(() => {
     if (!token) return;
-    api<LookupResult>("/api/sign/lookup", { token })
+    api<LookupResult>("/api/sign/lookup", { token }, true)
       .then((r) => {
         if (!r.found || !r.employee) return;
         applyLookup(r);
@@ -239,7 +240,7 @@ export default function SignFlow() {
       lastLookup.current = nid;
       setLookingUp(true);
       try {
-        const r = await api<LookupResult>("/api/sign/lookup", { national_id: nid });
+        const r = await api<LookupResult>("/api/sign/lookup", { national_id: nid }, true);
         applyLookup(r);
       } catch {
         setLookup(null);
@@ -394,7 +395,7 @@ export default function SignFlow() {
         national_id: nationalId,
         phone: copyPhone,
         token,
-      });
+      }, true);
       setCopyLinks(r);
       setShowEditRequest(thenEdit);
     } catch (e) {

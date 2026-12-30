@@ -1,5 +1,6 @@
 "use client";
 import { QueryBuilder, type DbResult, type QueryPlan } from "@/lib/db/query";
+import { fetchJson } from "@/lib/fetch-json";
 import type { Channel, DbClient, StorageApi } from "@/lib/db/client-types";
 
 /**
@@ -29,9 +30,18 @@ type StorageRes<T> = { data: T | null; error: { message: string } | null };
 
 async function storageAction<T>(body: Record<string, unknown>): Promise<StorageRes<T>> {
   try {
-    const r = await postJson<{ data?: T; error?: string }>("/api/storage/admin", body);
-    if (r.error) return { data: null, error: { message: r.error } };
-    return { data: (r.data ?? null) as T | null, error: null };
+    const r = await fetchJson(
+      "/api/storage/admin",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        credentials: "same-origin",
+      },
+      { retry: body.action === "sign" },
+    );
+    if (!r.ok || r.data.error) return { data: null, error: { message: String(r.data.error ?? `HTTP ${r.status}`) } };
+    return { data: (r.data.data ?? null) as T | null, error: null };
   } catch (e) {
     return { data: null, error: { message: (e as Error).message } };
   }

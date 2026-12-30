@@ -107,7 +107,7 @@ export async function resendContract(settings: AppSettings, employeeId: string, 
 
 export async function downloadSigned(supabase: SupabaseClient, path: string, fileName: string) {
   const { data, error } = await supabase.storage.from(BUCKET_SIGNED).createSignedUrl(path, 300, { download: fileName });
-  if (error || !data) throw new Error("تعذر تحميل الملف");
+  if (error || !data) throw new Error(`تعذر تحميل الملف: ${error?.message ?? "رد غير متوقع"}`);
   const a = document.createElement("a");
   a.href = data.signedUrl;
   a.rel = "noopener";
@@ -121,7 +121,7 @@ export async function openSigned(supabase: SupabaseClient, path: string) {
   const { data, error } = await supabase.storage.from(BUCKET_SIGNED).createSignedUrl(path, 600);
   if (error || !data) {
     win?.close();
-    throw new Error("تعذر فتح الملف");
+    throw new Error(`تعذر فتح الملف: ${error?.message ?? "رد غير متوقع"}`);
   }
   if (win) win.location.href = data.signedUrl;
 }

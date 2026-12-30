@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { CheckCircle2, Loader2, Send } from "lucide-react";
+import { fetchJson } from "@/lib/fetch-json";
 import { normalizeEmail, normalizeName, normalizePhone, validateEmail, validateFullName, validatePhone } from "@/lib/utils";
 
 /** نموذج طلب تعديل البيانات لموظف وقّع عقده (يُرسل للإدارة للاعتماد) */
@@ -35,13 +36,17 @@ export default function SignedEditRequest({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/sign/edit-request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...verify, ...v, note }),
-      });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d.error ?? "تعذر إرسال الطلب");
+      // الطلب الجديد يحل محل السابق في الخادم، فتكراره آمن
+      const { ok, data: d } = await fetchJson(
+        "/api/sign/edit-request",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...verify, ...v, note }),
+        },
+        { retry: true },
+      );
+      if (!ok) throw new Error((d.error as string) ?? "تعذر إرسال الطلب");
       setSent(true);
     } catch (err) {
       setError((err as Error).message);
