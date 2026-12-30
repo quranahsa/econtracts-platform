@@ -1,5 +1,6 @@
 import "server-only";
 import { query } from "@/lib/db/sql";
+import { BUCKET_LICENSE } from "@/lib/license";
 import { currentAccess } from "@/lib/supabase/server";
 import { CONTRACT_FILE_COLUMNS } from "@/lib/types";
 import { hasPermission } from "./permissions";
@@ -12,6 +13,12 @@ export async function canReadFile(bucket: string, path: string): Promise<boolean
   if (a.is_super) return true;
   if (bucket === "templates") return hasPermission(a, "roles.view");
   if (bucket === "backups") return hasPermission(a, "backups.manage");
+  if (bucket === BUCKET_LICENSE) {
+    if (!hasPermission(a, "license.view")) return false;
+    if (!a.gender_scope) return true;
+    const own = await query(`select 1 from license_applications where id::text = $1 and gender = $2`, [path.split("/")[0], a.gender_scope]);
+    return own.length > 0;
+  }
   if (bucket !== "signed-contracts") return false;
   // صورة توقيع الجمعية وختمها لا تُنزَّل منفردة (تظهر داخل العقد فقط)
   if (path.startsWith("association/") || /-assoc-(signature|stamp)\.png$/.test(path)) return false;

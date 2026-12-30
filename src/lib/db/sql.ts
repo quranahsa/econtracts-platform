@@ -294,7 +294,7 @@ function finish(rows: Record<string, unknown>[], plan: QueryPlan, count: number 
 
 /** شرط النطاق (رجال/نساء) لكل جدول فيه بيانات أشخاص */
 function scopeCondition(table: string, scope: Gender, params: unknown[]): string | null {
-  if (table === "employees" || table === "employee_status") {
+  if (table === "employees" || table === "employee_status" || table === "license_applications") {
     params.push(scope);
     return `"t"."gender" = $${params.length}`;
   }

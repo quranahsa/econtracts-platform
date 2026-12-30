@@ -130,6 +130,8 @@ function SettingsForm() {
     next.contact_women = normalizeContactNumber(next.contact_women) || null;
     if (validateContactNumber(next.contact_men ?? "")) return fail("رقم تواصل الرجال غير صحيح");
     if (validateContactNumber(next.contact_women ?? "")) return fail("رقم تواصل النساء غير صحيح");
+    next.license_materials_url = next.license_materials_url?.trim() || null;
+    if (next.license_materials_url && !/^https:\/\/\S+$/i.test(next.license_materials_url)) return fail("رابط المواد العلمية يجب أن يبدأ بـ https://");
     setSaving(true);
     // متغيرات العقد تُدار من محرر العقد، والكليشة تُحفظ من بطاقتها، فلا تُرسل من هنا حتى لا تُستبدل بنسخة قديمة
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -303,6 +305,18 @@ function SettingsForm() {
             />
           </Field>
         </div>
+        <Field
+          label="رابط المواد العلمية"
+          hint="يظهر أعلى استمارة الرخصة المهنية (اتركه فارغاً لإخفائه). استخدم رابط مشاركة من نوع «أي شخص لديه الرابط» ليفتح للمتقدمين دون تسجيل دخول"
+        >
+          <input
+            className="input"
+            dir="ltr"
+            placeholder="https://"
+            value={s.license_materials_url ?? ""}
+            onChange={(e) => set("license_materials_url", e.target.value)}
+          />
+        </Field>
         <Field label="نص الإقرار الإلزامي قبل التوقيع">
           <input className="input" value={s.consent_text} onChange={(e) => set("consent_text", e.target.value)} />
         </Field>

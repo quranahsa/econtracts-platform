@@ -22,7 +22,7 @@ import { publicOrigin } from "@/lib/origin";
  * الوصول للملفات يتم دائماً عبر روابط موقعة مؤقتة من المنصة نفسها (/api/storage/object)
  */
 
-export const BUCKETS = new Set(["templates", "signed-contracts", "backups"]);
+export const BUCKETS = new Set(["templates", "signed-contracts", "backups", "license-files"]);
 
 const g = globalThis as unknown as { __ecS3?: S3Client | null };
 

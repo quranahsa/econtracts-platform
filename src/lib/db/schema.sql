@@ -178,6 +178,8 @@ alter table public.app_settings add column if not exists contract_variables json
 alter table public.app_settings add column if not exists letterhead_enabled boolean not null default true; -- الكليشة العامة خلف كل عقود المحرر
 alter table public.app_settings add column if not exists letterhead_path text;                 -- كليشة مرفوعة (bucket templates)، وإلا المضمّنة public/letterhead-1.jpg
 alter table public.app_settings add column if not exists letterhead_margins jsonb;             -- مساحة رأس الكليشة وتذييلها (مم)، null: مساحة المضمّنة
+alter table public.app_settings add column if not exists license_materials_url text           -- رابط المواد العلمية في استمارة الرخصة المهنية
+  default 'https://quranh-my.sharepoint.com/personal/b_farhat_quranahsa_org_sa/_layouts/15/onedrive.aspx?id=%2Fpersonal%2Fb%5Ffarhat%5Fquranahsa%5Forg%5Fsa%2FDocuments%2F%D9%83%D8%AA%D8%A8%D9%8A%D8%A7%D8%AA%20%D8%AE%D9%8A%D8%B1&ga=1';
 insert into public.app_settings (id) values (1) on conflict (id) do nothing;
 
 -- موقّع الجمعية الافتراضي (الطرف الأول): يُعبّأ تلقائياً عند الاعتماد ويمكن تغييره لكل عقد.
@@ -425,3 +427,26 @@ drop index if exists public.jobs_queue_idx;
 create index if not exists jobs_queue_prio_idx on public.jobs(priority desc, run_at) where status = 'queued';
 create index if not exists jobs_running_idx on public.jobs(locked_at) where status = 'running';
 create index if not exists jobs_finished_idx on public.jobs(finished_at) where status in ('done', 'failed');
+
+-- ---------------------------------------------------------------------
+-- 16) طلبات التقديم على الرخصة المهنية (الاستمارة /license)
+-- ---------------------------------------------------------------------
+create table if not exists public.license_applications (
+  id          uuid primary key,
+  national_id text not null,
+  full_name   text not null,
+  phone       text not null,
+  gender      text not null check (gender in ('male', 'female')),
+  data        jsonb not null,                       -- كل خانات الاستمارة (src/lib/license.ts)
+  files       jsonb not null default '{}'::jsonb,   -- مسارات المرفقات (license-files bucket)
+  status      text not null default 'new' check (status in ('new', 'processing', 'done', 'rejected')),
+  admin_note  text,
+  decided_by  uuid,
+  ip_address  text,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+-- طلب واحد مفتوح لكل هوية
+create unique index if not exists license_applications_open_idx on public.license_applications(national_id)
+  where status in ('new', 'processing');
+create index if not exists license_applications_created_idx on public.license_applications(created_at desc);

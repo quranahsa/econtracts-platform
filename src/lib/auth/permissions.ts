@@ -44,6 +44,13 @@ export const PERMISSION_GROUPS = [
     ],
   },
   {
+    title: "الرخصة المهنية",
+    items: [
+      { key: "license.view", label: "عرض طلبات الرخصة المهنية", hint: "ومرفقاتها، وتصديرها إلى Excel" },
+      { key: "license.manage", label: "تغيير حالة طلبات الرخصة وحذفها" },
+    ],
+  },
+  {
     title: "الإعدادات",
     items: [
       { key: "settings.manage", label: "تعديل إعدادات المنصة وربط واتساب" },
@@ -68,6 +75,7 @@ export const REQUIRES: Partial<Record<Permission, Permission>> = {
   "archive.edit": "archive.view",
   "archive.delete": "archive.view",
   "requests.decide": "requests.view",
+  "license.manage": "license.view",
 };
 
 /** يستبعد القيم غير المعروفة، ويضيف صلاحية العرض اللازمة لكل صلاحية */

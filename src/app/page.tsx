@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
 import Link from "next/link";
-import { FileSignature, LayoutDashboard, ShieldCheck, Smartphone, Archive } from "lucide-react";
+import { FileSignature, GraduationCap, LayoutDashboard, ShieldCheck, Smartphone, Archive } from "lucide-react";
 import ContactNumbers from "@/components/ContactNumbers";
 import { loadSettings } from "@/lib/server-data";
 
@@ -34,9 +34,12 @@ export default function Home() {
           <p className="mt-4 max-w-xl text-white/75">
             أدخل بياناتك، اطّلع على عقدك الخاص بوظيفتك، ثم وقّع بإصبعك مباشرة. تصلك نسخة العقد الموقّع فوراً.
           </p>
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+          <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
             <Link href="/sign" className="btn-gold px-6 py-3.5 text-base">
               <FileSignature className="size-5" /> ابدأ توقيع العقد
+            </Link>
+            <Link href="/license" className="btn bg-white px-6 py-3.5 text-base text-brand-800 hover:bg-brand-50">
+              <GraduationCap className="size-5" /> التقديم على الرخصة المهنية
             </Link>
             <Link href="/admin" className="btn bg-white/10 px-6 py-3.5 text-base text-white ring-1 ring-white/20 hover:bg-white/15">
               <LayoutDashboard className="size-5" /> لوحة تحكم الموارد البشرية

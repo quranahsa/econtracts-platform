@@ -7,6 +7,7 @@ import {
   Briefcase,
   ClipboardEdit,
   ExternalLink,
+  GraduationCap,
   KeyRound,
   LayoutDashboard,
   Loader2,
@@ -50,6 +51,7 @@ const NAV: Array<{ href: string; label: string; icon: typeof Users; need: Permis
   { href: "/admin/roles", label: "الوظائف والعقود", icon: Briefcase, need: "roles.view" },
   { href: "/admin/archive", label: "الأرشيف", icon: Archive, need: "archive.view" },
   { href: "/admin/requests", label: "الطلبات", icon: ClipboardEdit, need: "requests.view" },
+  { href: "/admin/license", label: "الرخصة المهنية", icon: GraduationCap, need: "license.view" },
   { href: "/admin/users", label: "المستخدمون", icon: UserCog, need: "super" },
   { href: "/admin/settings", label: "الإعدادات", icon: Settings, need: ["settings.manage", "backups.manage"] },
 ];
@@ -303,7 +305,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
                   <span className="absolute -right-2 -top-1.5 rounded-full bg-gold-500 px-1 text-[9px] font-bold leading-4 text-white">{pendingEdits}</span>
                 )}
               </span>
-              {href === "/admin/requests" ? "الطلبات" : href === "/admin/roles" ? "الوظائف" : label}
+              {href === "/admin/requests" ? "الطلبات" : href === "/admin/roles" ? "الوظائف" : href === "/admin/license" ? "الرخصة" : label}
             </Link>
           ))}
         </nav>

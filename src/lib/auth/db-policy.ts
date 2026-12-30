@@ -59,6 +59,8 @@ function canRead(a: Access, plan: QueryPlan, columns: string): boolean {
       return can("tracking.view");
     case "edit_requests":
       return can("requests.view");
+    case "license_applications":
+      return can("license.view");
     case "contracts":
       if (can("archive.view")) return true;
       if (can("requests.view") && has("approval_status", "pending")) return true;

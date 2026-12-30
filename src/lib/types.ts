@@ -69,6 +69,8 @@ export interface AppSettings {
   letterhead_margins?: Margins | null;
   contact_men?: string | null;
   contact_women?: string | null;
+  /** رابط بطاقة «المواد العلمية» في استمارة الرخصة المهنية (null: لا تظهر البطاقة) */
+  license_materials_url?: string | null;
   /** كل العقود تنتظر اعتماد الجمعية وتوقيعها (وإلا فعقود غير المسجلين فقط) */
   approval_required_all?: boolean;
   contract_variables?: ContractVariable[];
