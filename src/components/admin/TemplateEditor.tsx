@@ -18,6 +18,7 @@ import {
 import { PageHeader, useAdmin } from "./AdminShell";
 import RepresentativeFields from "./RepresentativeFields";
 import RichEditor from "./RichEditor";
+import MissingVariables from "./MissingVariables";
 import ContractPreview from "@/components/ContractPreview";
 import { toast } from "./toast";
 import { confirmDialog } from "./confirm";
@@ -43,7 +44,7 @@ import {
   type SignatureBox,
 } from "@/lib/types";
 import { loadSignatory } from "@/lib/admin-actions";
-import { expandCustomVariables, unknownVariables, withRepresentative } from "@/lib/custom-variables";
+import { expandCustomVariables, unknownVariables, usedVariables, variableLabel, withRepresentative } from "@/lib/custom-variables";
 import { buildContractVars, cn, CONTRACT_TYPES, contractTypeLabel, type Gender } from "@/lib/utils";
 
 interface LocalPdf {
@@ -158,7 +159,8 @@ export default function TemplateEditor() {
       notes: hasReviewNotes(html),
       open: openPlaceholders(html),
       manual: manualSignatureLines(html),
-      unknown: savedRep === undefined ? [] : unknownVariables(html, contractVars.contract_variables),
+      unknown: savedRep === undefined ? [] : unknownVariables(expandCustomVariables(html, contractVars.contract_variables), contractVars.contract_variables),
+      perEmployee: usedVariables(html, contractVars.contract_variables).filter((v) => v.source),
       noRep: Boolean(html) && savedRep !== undefined && !(contractVars.representative?.name && contractVars.representative.title),
     };
   }, [html, savedRep, contractVars]);
@@ -369,7 +371,11 @@ export default function TemplateEditor() {
         id: tpl.id,
         mode: tpl.mode,
         title: tpl.title,
-        body_html: expandCustomVariables(tpl.body_html, contractVars.contract_variables),
+        // ما يختلف من موظف لآخر يظهر في المعاينة باسمه
+        body_html: expandCustomVariables(
+          tpl.body_html,
+          contractVars.contract_variables.map((v) => (v.source ? { key: v.key, value: `[${variableLabel(v.key)}]` } : v)),
+        ),
         margins: marginsWithin(tpl.margins, letterhead),
         font_size: tpl.font_size,
         signature_box: tpl.signature_box,
@@ -561,9 +567,7 @@ export default function TemplateEditor() {
                       </div>
                     )}
                     {checks.unknown.length > 0 && (
-                      <div>
-                        متغيرات غير معروفة ستظهر في العقد كما كُتبت: {checks.unknown.map((k) => `{{${k}}}`).join("، ")}. أضف قيمتها من «متغيراتي».
-                      </div>
+                      <MissingVariables keys={checks.unknown} />
                     )}
                     {checks.open.length > 0 && (
                       <div>
@@ -577,6 +581,15 @@ export default function TemplateEditor() {
                     )}
                   </div>
                 )}
+                {(["employee", "admin"] as const).map((s) => {
+                  const keys = checks.perEmployee.filter((v) => v.source === s).map((v) => variableLabel(v.key));
+                  return keys.length ? (
+                    <p key={s} className="text-xs font-medium text-brand-700">
+                      {s === "employee" ? "يكتبها الموظف في صفحة التوقيع: " : "تُدخل لكل موظف من صفحة «الموظفون» أو ملف Excel: "}
+                      {keys.join("، ")}
+                    </p>
+                  ) : null;
+                })}
                 <p className="text-xs text-gray-500">
                   المتغيرات بين {"{{ }}"} تُستبدل تلقائياً ببيانات الموظف. لإضافة متغير بقيمة تحددها أنت اضغط «متغيراتي». خاتمة الطرفين (الاسم ومكان التوقيع لكل طرف) تُضاف آخر العقد تلقائياً. لتغيير مكانها ضع {"{{توقيع_الجمعية}}"} و{"{{التوقيع}}"} في سطرين.
                 </p>

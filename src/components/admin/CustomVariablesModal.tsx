@@ -6,16 +6,20 @@ import { useAdmin } from "./AdminShell";
 import Modal from "./Modal";
 import { confirmDialog } from "./confirm";
 import { toast } from "./toast";
-import { normalizeVariableKey, usedVariables, validateVariableKey } from "@/lib/custom-variables";
+import { useChangeVariables } from "./useContractVariables";
+import { makeVariable, SOURCE_LABEL, SourceSelect, type SourceChoice } from "./VariableSource";
+import { normalizeVariableKey, unknownVariables, usedVariables, validateVariableKey } from "@/lib/custom-variables";
 import type { ContractVariable } from "@/lib/types";
 
 /** إدارة المتغيرات الخاصة (مشتركة بين عقود كل الوظائف) */
 export default function CustomVariablesModal({ currentHtml, onClose }: { currentHtml: string; onClose: () => void }) {
-  const { supabase, settings, reloadSettings } = useAdmin();
+  const { supabase, settings } = useAdmin();
+  const change = useChangeVariables();
   const list = settings.contract_variables ?? [];
   const [editing, setEditing] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
+  const [source, setSource] = useState<SourceChoice>("fixed");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -23,17 +27,8 @@ export default function CustomVariablesModal({ currentHtml, onClose }: { current
     setEditing(null);
     setName("");
     setValue("");
+    setSource("fixed");
     setError(null);
-  };
-
-  /** يقرأ القائمة الحالية من الخادم ثم يعدّلها، حتى لا تضيع إضافات مستخدم آخر */
-  const change = async (fn: (cur: ContractVariable[]) => ContractVariable[]) => {
-    const { data, error: e1 } = await supabase.from("app_settings").select("contract_variables").eq("id", 1).single();
-    if (e1) throw new Error(e1.message);
-    const next = fn((data?.contract_variables ?? []) as ContractVariable[]);
-    const { error: e2 } = await supabase.from("app_settings").update({ contract_variables: next }).eq("id", 1);
-    if (e2) throw new Error(e2.message);
-    await reloadSettings();
   };
 
   /** أسماء الوظائف التي يستخدم عقدها المحفوظ هذا المتغير */
@@ -48,13 +43,15 @@ export default function CustomVariablesModal({ currentHtml, onClose }: { current
   const submit = async () => {
     const key = editing ?? normalizeVariableKey(name);
     const val = value.trim();
-    const err = (editing ? null : validateVariableKey(key, list)) ?? (val ? null : "اكتب قيمة المتغير");
+    const err = (editing ? null : validateVariableKey(key, list)) ?? (source !== "fixed" || val ? null : "اكتب قيمة المتغير");
+    const nested = source === "fixed" ? unknownVariables(val, []) : [];
     if (err) return setError(err);
+    if (nested.length) return setError(`القيمة فيها متغير غير معروف: ${nested.join("، ")}`);
     setError(null);
     setBusy(true);
     try {
       if (editing) {
-        const roles = await rolesUsing({ key, value: val });
+        const roles = await rolesUsing(makeVariable(key, source, val));
         if (
           roles.length &&
           !(await confirmDialog({
@@ -65,10 +62,10 @@ export default function CustomVariablesModal({ currentHtml, onClose }: { current
           return;
       }
       await change((cur) => {
-        if (editing) return cur.map((v) => (v.key === key ? { key, value: val } : v));
+        if (editing) return cur.map((v) => (v.key === key ? makeVariable(key, source, val) : v));
         const dup = validateVariableKey(key, cur);
         if (dup) throw new Error(dup);
-        return [...cur, { key, value: val }];
+        return [...cur, makeVariable(key, source, val)];
       });
       toast(editing ? "تم تعديل المتغير" : "تمت إضافة المتغير، ويظهر الآن في شريط «إدراج متغير»");
       reset();
@@ -107,7 +104,7 @@ export default function CustomVariablesModal({ currentHtml, onClose }: { current
             <li key={v.key} className="flex items-center gap-2 px-3 py-2">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-brand-700">{`{{${v.key}}}`}</p>
-                <p className="truncate text-sm text-gray-600">{v.value}</p>
+                <p className="truncate text-sm text-gray-600">{v.source ? SOURCE_LABEL[v.source] : v.value}</p>
               </div>
               <button
                 className="btn-ghost p-2"
@@ -117,6 +114,7 @@ export default function CustomVariablesModal({ currentHtml, onClose }: { current
                   setEditing(v.key);
                   setName(v.key);
                   setValue(v.value);
+                  setSource(v.source ?? "fixed");
                   setError(null);
                 }}
               >
@@ -141,6 +139,11 @@ export default function CustomVariablesModal({ currentHtml, onClose }: { current
           <input id="cv-name" className="input" value={name} disabled={Boolean(editing)} placeholder="مثال: مدة العقد" onChange={(e) => setName(e.target.value)} />
         </div>
         <div>
+          <label className="label" htmlFor="cv-source">نوع القيمة</label>
+          <SourceSelect id="cv-source" value={source} onChange={setSource} />
+          {source === "admin" && <p className="mt-1 text-xs text-gray-500">تُدخل القيمة في ملف كل موظف من صفحة «الموظفون»، أو بعمود يحمل اسم المتغير في ملف Excel.</p>}
+        </div>
+        <div className={source === "fixed" ? "" : "hidden"}>
           <label className="label" htmlFor="cv-value">القيمة التي تظهر في العقد</label>
           <textarea id="cv-value" className="input" rows={2} value={value} placeholder="مثال: سنة ميلادية واحدة" onChange={(e) => setValue(e.target.value)} />
         </div>

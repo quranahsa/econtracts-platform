@@ -450,3 +450,6 @@ create table if not exists public.license_applications (
 create unique index if not exists license_applications_open_idx on public.license_applications(national_id)
   where status in ('new', 'processing');
 create index if not exists license_applications_created_idx on public.license_applications(created_at desc);
+
+-- قيم متغيرات العقد الخاصة بكل موظف: {"المبلغ": "3000"}
+alter table public.employees add column if not exists extra jsonb not null default '{}'::jsonb;

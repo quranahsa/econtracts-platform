@@ -1,5 +1,5 @@
 /** المتغيرات الخاصة التي تضيفها الإدارة لنصوص العقود — مشترك بين الخادم والمتصفح */
-import { LAYOUT, type ContractTemplate, type ContractVariable, type Letterhead, type Representative } from "./types";
+import { LAYOUT, type ContractField, type ContractTemplate, type ContractVariable, type Letterhead, type Representative } from "./types";
 import { CONTRACT_VARIABLES, escapeHtml } from "./utils";
 
 const TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g;
@@ -25,6 +25,48 @@ export const REPRESENTATIVE_VARIABLES = [
   { key: "وظيفة_الممثل", label: "وظيفة ممثل الجمعية (من الإعدادات)" },
 ] as const;
 
+/** أسماء أخرى شائعة لبيانات موجودة في المنصة */
+const ALIASES: Record<string, string[]> = {
+  الاسم: ["اسم_المعلم", "اسم_الموظف", "الاسم_الكامل", "اسم_الطرف_الثاني"],
+  الهوية: ["رقم_الهوية", "رقم_هوية_المعلم", "هوية_المعلم", "رقم_الهوية_الوطنية"],
+  الجوال: ["رقم_الجوال", "جوال_المعلم", "رقم_جوال_المعلم"],
+  البريد: ["البريد_الإلكتروني", "البريد_الالكتروني"],
+  العنوان_الوطني: ["عنوان_المعلم", "عنوان_الموظف", "العنوان_الوطني_المختصر"],
+  الوظيفة: ["المسمى_الوظيفي"],
+  اليوم: ["اسم_اليوم", "يوم_التوقيع"],
+  التاريخ: ["تاريخ_اليوم", "تاريخ_التوقيع", "التاريخ_الميلادي"],
+  السنة: ["سنة_العقد"],
+  الجهة: ["اسم_الجهة", "اسم_الجمعية"],
+};
+
+/** بيانات لا يحفظها ملف الموظف، فيكتبها قبل التوقيع إن ذُكرت في نص عقده */
+const EMPLOYEE_DEFAULTS = ["الجنسية", "تاريخ_الميلاد"];
+
+/**
+ * متغيرات الإدارة ثم ما تعرفه المنصة بأسماء أخرى. تُضاف كمتغيرات عادية فتُحفظ قيمها مع العقد عند توقيعه،
+ * والعقود الموقّعة قبلها لا يتغير نصها. متغير الإدارة يغلب إن تساوى الاسم.
+ */
+function withKnown(own: ContractVariable[]): ContractVariable[] {
+  const extra: ContractVariable[] = [
+    ...Object.entries(ALIASES).flatMap(([key, names]) => names.map((n) => ({ key: n, value: `{{${key}}}` }))),
+    ...EMPLOYEE_DEFAULTS.map((key) => ({ key, value: "", source: "employee" as const })),
+  ];
+  return [...own, ...extra.filter((v) => !own.some((o) => o.key === v.key))];
+}
+
+/** المتغيرات التي تختلف قيمتها من موظف لآخر */
+export function employeeVariables(own: ContractVariable[] | null | undefined): ContractVariable[] {
+  return withKnown(own ?? []).filter((v) => v.source);
+}
+
+export const variableLabel = (key: string) => key.replace(/_/g, " ");
+
+/** قيمة خانة الموظف: سطر واحد بلا أقواس متغيرات */
+export const cleanFieldValue = (v: unknown) => (typeof v === "string" ? v.replace(/[{}]/g, "").replace(/\s+/g, " ").trim().slice(0, 200) : "");
+
+/** متغيرات ممثل الجمعية التي تُملأ من خانته */
+export const REPRESENTATIVE_KEYS = ["اسم_الممثل", "وظيفة_الممثل", "صفة_الممثل", "منصب_الممثل"];
+
 /** متغيرات العقد وممثل الجمعية معاً: كلٌّ منهما يكمل ما ينقص الآخر */
 export function withRepresentative(
   vars: ContractVariable[] | null | undefined,
@@ -36,9 +78,9 @@ export function withRepresentative(
   const title = saved?.title.trim() || find("وظيفة_الممثل", "صفة_الممثل", "منصب_الممثل");
   const extra = [
     { key: REPRESENTATIVE_VARIABLES[0].key, value: name },
-    { key: REPRESENTATIVE_VARIABLES[1].key, value: title },
+    ...REPRESENTATIVE_KEYS.slice(1).map((key) => ({ key, value: title })),
   ].filter((v) => v.value && !own.some((o) => o.key === v.key));
-  return { contract_variables: [...own, ...extra], representative: name || title ? { name, title } : null };
+  return { contract_variables: withKnown([...own, ...extra]), representative: name || title ? { name, title } : null };
 }
 
 /** متغيرات في النص لا يعرفها النظام، فتظهر في العقد كما كُتبت */
@@ -59,11 +101,33 @@ export function usedVariables(html: string, vars: ContractVariable[] | null | un
  * فيمكن أن تحتوي القيمة على متغير جاهز مثل {{الاسم}}.
  */
 export function expandCustomVariables(html: string, vars: ContractVariable[] | null | undefined): string {
-  const used = usedVariables(html, vars);
+  // ما يكتبه الموظف يُدمج مع بياناته لاحقاً
+  const used = usedVariables(html, vars).filter((v) => v.source !== "employee");
   if (!used.length) return html;
   const map = new Map(used.map((v) => [v.key, escapeHtml(v.value).replace(/\r?\n/g, "<br>")]));
   return html.replace(TOKEN, (m, key: string) => map.get(key) ?? m);
 }
+
+/** متغيرات العقد لموظف بعينه: قيمه المحفوظة، والخانات التي يكتبها، وما يمنع عرض العقد للتوقيع */
+export function resolveForEmployee(
+  html: string,
+  vars: ContractVariable[],
+  extra: Record<string, string> | null | undefined,
+): { variables: ContractVariable[]; fields: ContractField[]; missing: string[]; unknown: string[] } {
+  const saved = (key: string) => cleanFieldValue(extra?.[key]);
+  const variables = vars.map((v) => (v.source === "admin" ? { ...v, value: saved(v.key) } : v));
+  const used = usedVariables(html, variables);
+  return {
+    variables,
+    fields: used.filter((v) => v.source === "employee").map((v) => ({ key: v.key, value: saved(v.key) })),
+    missing: used.filter((v) => v.source === "admin" && !v.value).map((v) => v.key),
+    unknown: unknownVariables(expandCustomVariables(html, variables), variables.filter((v) => v.source === "employee")),
+  };
+}
+
+export const UNKNOWN_VARIABLES_MESSAGE = "نص هذا العقد لم يكتمل بعد لدى الإدارة، يرجى التواصل مع الموارد البشرية";
+export const missingValuesMessage = (keys: string[]) =>
+  `بيانات عقدك لم تكتمل لدى الإدارة (${keys.map(variableLabel).join("، ")})، يرجى التواصل مع الموارد البشرية`;
 
 // قيم ثابتة الترتيب: قاعدة البيانات قد تعيد مفاتيح jsonb بترتيب مختلف
 const letterheadKey = ({ url, margins: m }: Letterhead) => JSON.stringify([url, m.top, m.right, m.bottom, m.left]);

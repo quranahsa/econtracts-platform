@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { errorJson, isUuid, json, loadRoleWithTemplate, loadContractSettings, newSecret, sha256, templateLetterhead } from "@/lib/server-data";
-import { templateVersion, usedVariables } from "@/lib/custom-variables";
+import { cleanFieldValue, missingValuesMessage, resolveForEmployee, templateVersion, UNKNOWN_VARIABLES_MESSAGE, usedVariables, variableLabel } from "@/lib/custom-variables";
 import { getServiceSupabase } from "@/lib/supabase/server";
 import { BUCKET_SIGNED, LAYOUT } from "@/lib/types";
 import { directPutUrl } from "@/lib/storage/server";
@@ -31,6 +31,8 @@ interface PrepareBody {
   gender?: string;
   token?: string;
   template_version?: string;
+  /** قيم المتغيرات التي يكتبها الموظف */
+  fields?: Record<string, string>;
 }
 
 /**
@@ -64,7 +66,7 @@ export async function POST(req: Request) {
     // --- الموظف ---
     let { data: emp } = await sb
       .from("employees")
-      .select("id,full_name,national_id,phone,role_id,invite_token,source,gender")
+      .select("id,full_name,national_id,phone,role_id,invite_token,source,gender,extra")
       .eq("national_id", nationalId)
       .maybeSingle();
 
@@ -117,21 +119,32 @@ export async function POST(req: Request) {
     const template = role.contract_templates;
     if (!template) return errorJson("لا يوجد عقد لهذه الوظيفة", 404);
     const letterhead = templateLetterhead(template, settings);
-    if (b.template_version && b.template_version !== templateVersion(template, settings.contract_variables, letterhead, settings.representative)) {
+    const resolved =
+      template.mode === "editor"
+        ? resolveForEmployee(template.body_html, settings.contract_variables, emp?.extra)
+        : { variables: settings.contract_variables, fields: [], missing: [], unknown: [] };
+    if (resolved.unknown.length) return errorJson(UNKNOWN_VARIABLES_MESSAGE, 409);
+    if (resolved.missing.length) return errorJson(missingValuesMessage(resolved.missing), 409);
+    if (b.template_version && b.template_version !== templateVersion(template, resolved.variables, letterhead, settings.representative)) {
       return errorJson("تم تحديث نص العقد من قبل الإدارة، يرجى تحديث الصفحة ومراجعة العقد من جديد", 409);
     }
+
+    const typed = Object.fromEntries(resolved.fields.map((f) => [f.key, cleanFieldValue(b.fields?.[f.key])]));
+    const blank = Object.keys(typed).filter((k) => !typed[k]);
+    if (blank.length) return errorJson(`يرجى كتابة: ${blank.map(variableLabel).join("، ")}. إن لم تظهر لك الخانة فحدّث الصفحة`);
+    const extra = { ...(emp?.extra ?? {}), ...typed };
 
     if (!emp) {
       const { data: created, error } = await sb
         .from("employees")
-        .insert({ full_name: fullName, national_id: nationalId, phone, email, national_address: nationalAddress, role_id: role.id, gender, source: "self" })
-        .select("id,full_name,national_id,phone,role_id,invite_token,source,gender")
+        .insert({ full_name: fullName, national_id: nationalId, phone, email, national_address: nationalAddress, role_id: role.id, gender, extra, source: "self" })
+        .select("id,full_name,national_id,phone,role_id,invite_token,source,gender,extra")
         .single();
       if (error || !created) return errorJson("تعذر تسجيل بيانات الموظف: " + (error?.message ?? ""), 500);
       emp = created;
     } else {
       // حفظ ما عدّله الموظف من بياناته (الاسم، الجوال، البريد) والوظيفة إن لم تكن محددة
-      const patch: Record<string, string> = { email, phone, full_name: fullName, national_address: nationalAddress, gender };
+      const patch: Record<string, unknown> = { email, phone, full_name: fullName, national_address: nationalAddress, gender, ...(resolved.fields.length ? { extra } : {}) };
       if (!emp.role_id) patch.role_id = role.id;
       const { error: upErr } = await sb.from("employees").update(patch).eq("id", emp.id);
       if (upErr) return errorJson("تعذر تحديث بيانات الموظف: " + upErr.message, 500);
@@ -192,7 +205,7 @@ export async function POST(req: Request) {
           body_html: template.body_html,
           updated_at: template.updated_at,
           // قيم المتغيرات الخاصة وقت التوقيع (لإعادة توليد الملف بنفس النص)
-          variables: usedVariables(template.body_html, settings.contract_variables),
+          variables: usedVariables(template.body_html, resolved.variables).map((v) => ({ key: v.key, value: v.source === "employee" ? typed[v.key] : v.value })),
           // الكليشة العامة التي وقّع عليها (null: بدونها)
           letterhead,
           layout: LAYOUT,

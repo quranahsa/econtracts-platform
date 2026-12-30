@@ -1,10 +1,13 @@
 import { errorJson, isUuid, json, loadRoleWithTemplate, loadContractSettings, templateLetterhead, toPublicTemplate } from "@/lib/server-data";
+import { missingValuesMessage, resolveForEmployee, UNKNOWN_VARIABLES_MESSAGE } from "@/lib/custom-variables";
+import { getServiceSupabase } from "@/lib/supabase/server";
+import { normalizeNationalId } from "@/lib/utils";
 import type { ContractTemplate } from "@/lib/types";
 
 /** قالب العقد الخاص بالوظيفة المختارة */
 export async function POST(req: Request) {
   try {
-    const { role_id } = (await req.json().catch(() => ({}))) as { role_id?: string };
+    const { role_id, national_id, token } = (await req.json().catch(() => ({}))) as { role_id?: string; national_id?: string; token?: string };
     if (!isUuid(role_id)) return errorJson("الوظيفة غير صحيحة");
     // استعلام واحد للوظيفة مع قالبها، محفوظ في الذاكرة ويُمسح فور تعديل القالب أو الوظيفة
     const role = await loadRoleWithTemplate(role_id);
@@ -17,7 +20,27 @@ export async function POST(req: Request) {
     if (tpl.mode === "editor" && !tpl.body_html?.trim())
       return errorJson("نص العقد لهذه الوظيفة فارغ، يرجى التواصل مع الموارد البشرية", 404);
     const settings = await loadContractSettings();
-    return json({ role: { id: role.id, name: role.name }, template: toPublicTemplate(tpl, settings, templateLetterhead(tpl, settings)) });
+    if (tpl.mode !== "editor")
+      return json({ role: { id: role.id, name: role.name }, fields: [], template: toPublicTemplate(tpl, settings, templateLetterhead(tpl, settings)) });
+
+    const byToken = isUuid(token);
+    const nid = normalizeNationalId(national_id ?? "");
+    let extra: Record<string, string> | null = null;
+    if (byToken || nid) {
+      const q = getServiceSupabase().from("employees").select("extra");
+      const { data } = await (byToken ? q.eq("invite_token", token) : q.eq("national_id", nid)).maybeSingle();
+      extra = data?.extra ?? null;
+    }
+    const r = resolveForEmployee(tpl.body_html, settings.contract_variables, extra);
+    // لا يُعرض للتوقيع عقد فيه متغير بلا قيمة
+    if (r.unknown.length) return errorJson(UNKNOWN_VARIABLES_MESSAGE, 409);
+    if (r.missing.length) return errorJson(missingValuesMessage(r.missing), 409);
+    return json({
+      role: { id: role.id, name: role.name },
+      // القيم المحفوظة تُعرض لصاحب الرابط الشخصي فقط، وغيره يكتبها
+      fields: r.fields.map((f) => ({ key: f.key, value: byToken ? f.value : "" })),
+      template: toPublicTemplate(tpl, { ...settings, contract_variables: r.variables }, templateLetterhead(tpl, settings)),
+    });
   } catch (e) {
     return errorJson(e instanceof Error ? e.message : "خطأ في الخادم", 500);
   }

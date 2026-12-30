@@ -34,8 +34,18 @@ export interface ContractTemplate {
   updated_at: string;
 }
 
-/** متغير تضيفه الإدارة: يُستبدل {{key}} بالقيمة نفسها في كل العقود */
+/**
+ * متغير تضيفه الإدارة. بدون source: القيمة نفسها في كل العقود.
+ * admin: قيمة لكل موظف تدخلها الإدارة في ملفه. employee: يكتبها الموظف قبل التوقيع.
+ */
 export interface ContractVariable {
+  key: string;
+  value: string;
+  source?: "admin" | "employee";
+}
+
+/** خانة يكتبها الموظف قبل عرض العقد */
+export interface ContractField {
   key: string;
   value: string;
 }

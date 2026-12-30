@@ -2,7 +2,8 @@ import { query } from "@/lib/db/sql";
 import { redact } from "@/lib/auth/db-policy";
 import { hasPermission } from "@/lib/auth/permissions";
 import { currentAccess } from "@/lib/supabase/server";
-import { errorJson, isUuid, json } from "@/lib/server-data";
+import { errorJson, isUuid, json, loadContractSettings } from "@/lib/server-data";
+import { resolveForEmployee } from "@/lib/custom-variables";
 import { isGender, missingFields } from "@/lib/utils";
 
 const PAGE_SIZE = 20;
@@ -18,6 +19,7 @@ interface Row {
   source: string;
   invite_token: string;
   gender: string | null;
+  extra: Record<string, string> | null;
 }
 
 /** شروط البحث في القائمة، ومعها نطاق المستخدم (رجال/نساء) */
@@ -67,7 +69,7 @@ export async function GET(req: Request) {
     const params: unknown[] = [];
     const where = listWhere({ q, role, unset, scope: access.gender_scope }, params);
     const rows = await query<Row>(
-      `select id, full_name, national_id, phone, email, national_address, role_id, source, invite_token, gender
+      `select id, full_name, national_id, phone, email, national_address, role_id, source, invite_token, gender, extra
          from employees${where} order by full_name, id`,
       params,
     );
@@ -78,8 +80,21 @@ export async function GET(req: Request) {
       `select count(*) as n, count(*) filter (where gender is null) as no_gender from employees where $1::text is null or gender = $1`,
       [access.gender_scope],
     );
+    // من تنقصه قيمة متغير في عقد وظيفته لا يستطيع التوقيع
+    const shown = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    const [settings, templates] = await Promise.all([
+      loadContractSettings(),
+      query<{ role_id: string; body_html: string }>(`select role_id, body_html from contract_templates where mode = 'editor' and role_id = any($1::uuid[])`, [
+        [...new Set(shown.map((r) => r.role_id).filter(Boolean))],
+      ]),
+    ]);
+    const bodyOf = new Map(templates.map((t) => [t.role_id, t.body_html]));
+    const withVars = shown.map((r) => ({
+      ...r,
+      missing_vars: resolveForEmployee(bodyOf.get(r.role_id ?? "") ?? "", settings.contract_variables, r.extra).missing,
+    }));
     return json({
-      rows: redact(access, list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)),
+      rows: redact(access, withVars),
       total: list.length,
       total_all: all?.n ?? 0,
       no_gender: all?.no_gender ?? 0,

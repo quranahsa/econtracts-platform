@@ -21,6 +21,7 @@ import { confirmDialog } from "@/components/admin/confirm";
 import { toast } from "@/components/admin/toast";
 import { requestCompletion, sendEditLink } from "@/lib/admin-actions";
 import { BUCKET_SIGNED, CONTRACT_FILE_COLUMNS, contractFiles, type JobRole } from "@/lib/types";
+import { cleanFieldValue, employeeVariables, variableLabel } from "@/lib/custom-variables";
 import {
   cn,
   contractTypeLabel,
@@ -53,6 +54,10 @@ interface Employee {
   source: string;
   invite_token: string;
   gender?: Gender | null;
+  /** قيم متغيرات العقد الخاصة بالموظف */
+  extra?: Record<string, string> | null;
+  /** متغيرات يحتاجها عقد وظيفته ولم تُدخل قيمتها */
+  missing_vars?: string[];
 }
 
 interface ParsedRow {
@@ -65,6 +70,7 @@ interface ParsedRow {
   role: string;
   role_id: string | null;
   gender: Gender | null;
+  extra: Record<string, string>;
   /** أخطاء تمنع استيراد الصف (رقم الهوية فقط) */
   errors: string[];
   /** بيانات ناقصة: يُستورد الصف ويُطلب إكمالها لاحقاً */
@@ -113,6 +119,7 @@ export default function EmployeesPage() {
   const { supabase, settings, can, access } = useAdmin();
   const scope = access.gender_scope;
   const cc = settings.default_country_code;
+  const contractVars = useMemo(() => employeeVariables(settings.contract_variables), [settings.contract_variables]);
   const [roles, setRoles] = useState<JobRole[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
@@ -184,7 +191,7 @@ export default function EmployeesPage() {
       for (let i = 0; i < nids.length; i += 500) {
         const { data } = await supabase
           .from("employees")
-          .select("id,full_name,national_id,phone,email,national_address,role_id,source,invite_token,gender")
+          .select("id,full_name,national_id,phone,email,national_address,role_id,source,invite_token,gender,extra")
           .in("national_id", nids.slice(i, i + 500));
         ((data as Employee[]) ?? []).forEach((e) => map.set(e.national_id, e));
       }
@@ -204,8 +211,10 @@ export default function EmployeesPage() {
   // ----------------------------------------------------------------- استيراد
   const downloadTemplate = async () => {
     const XLSX = await import("xlsx");
+    // عمود لكل متغير تدخله الإدارة لكل موظف
+    const extraCols = contractVars.filter((v) => v.source === "admin").map((v) => variableLabel(v.key));
     const ws = XLSX.utils.aoa_to_sheet([
-      ["الاسم", "رقم الهوية", "رقم الجوال", "البريد الإلكتروني", "الوظيفة", "العنوان الوطني المختصر", "الجنس"],
+      ["الاسم", "رقم الهوية", "رقم الجوال", "البريد الإلكتروني", "الوظيفة", "العنوان الوطني المختصر", "الجنس", ...extraCols],
       ["أحمد محمد عبدالله العلي", "1012345672", "0501234567", "ahmad@example.com", roles[0]?.name ?? "معلم", "RRRD2929", scope ? GENDER_LABEL[scope] : "ذكر"],
     ]);
     ws["!cols"] = [{ wch: 30 }, { wch: 15 }, { wch: 15 }, { wch: 26 }, { wch: 15 }, { wch: 22 }, { wch: 10 }];
@@ -229,6 +238,10 @@ export default function EmployeesPage() {
         cols = { name: 0, nid: 1, phone: 2, email: -1, role: 3, address: -1, gender: -1 };
         headerIdx = -1;
       }
+      const header = headerIdx >= 0 ? (raw[headerIdx] as unknown[]).map(normHeader) : [];
+      const extraCols = contractVars
+        .map((v) => ({ key: v.key, col: header.findIndex((h) => h && h.replace(/_/g, " ") === normHeader(variableLabel(v.key))) }))
+        .filter((x) => x.col >= 0);
       const roleMap = new Map(roles.map((r) => [normRole(r.name), r]));
       const seen = new Set<string>();
       const rows: ParsedRow[] = [];
@@ -277,6 +290,7 @@ export default function EmployeesPage() {
           role,
           role_id: match?.id ?? null,
           gender,
+          extra: Object.fromEntries(extraCols.map((x) => [x.key, cleanFieldValue(get(x.col))]).filter(([, v]) => v)),
           errors,
           warnings,
           newRole,
@@ -337,6 +351,7 @@ export default function EmployeesPage() {
       }
       // دمج مع البيانات الموجودة: الخانة الفارغة في الملف لا تمسح قيمة محفوظة مسبقاً
       const byNid = existingByNid;
+      const hasExtra = parsed.some((r) => Object.keys(r.extra).length);
       const valid = parsed
         .filter((r) => !r.errors.length)
         .map((r) => {
@@ -348,6 +363,7 @@ export default function EmployeesPage() {
             email: r.email || old?.email || null,
             ...(hasAddressCol ? { national_address: r.national_address || old?.national_address || null } : {}),
             ...(hasGenderCol ? { gender: r.gender || old?.gender || scope || null } : {}),
+            ...(hasExtra ? { extra: { ...(old?.extra ?? {}), ...r.extra } } : {}),
             role_id: (r.role && roleIdByName.get(normRole(r.role))) || old?.role_id || null,
             source: old?.source ?? "import",
           };
@@ -408,6 +424,7 @@ export default function EmployeesPage() {
       ...(national_address || editing.national_address != null ? { national_address: national_address || null } : {}),
       role_id: editing.role_id || null,
       gender: scope ?? roleGender(editing.role_id) ?? editing.gender ?? null,
+      ...(editing.extra ? { extra: Object.fromEntries(Object.entries(editing.extra).map(([k, v]) => [k, cleanFieldValue(v)]).filter(([, v]) => v)) } : {}),
     };
     const missing = missingFields(payload);
     if (
@@ -779,6 +796,11 @@ export default function EmployeesPage() {
                     {e.source === "self" && <span className="mr-1 text-amber-600">(سجّل ذاتياً)</span>}
                   </p>
                   {missing.length > 0 && <p className="mt-0.5 text-xs font-medium text-amber-700">ناقص: {missing.join("، ")}</p>}
+                  {(e.missing_vars?.length ?? 0) > 0 && (
+                    <p className="mt-0.5 text-xs font-medium text-red-700">
+                      لا يستطيع التوقيع حتى تُدخل في ملفه: {e.missing_vars!.map(variableLabel).join("، ")}
+                    </p>
+                  )}
                 </div>
                 <div className="flex shrink-0 gap-1">
                   {!e.gender && noGender && can("employees.edit") && (
@@ -891,6 +913,20 @@ export default function EmployeesPage() {
                 {roleGender(editing.role_id) && <p className="mt-1 text-xs text-gray-500">يحدده نوع عقد الوظيفة ({contractTypeLabel(roleGender(editing.role_id))}).</p>}
               </div>
             )}
+            {contractVars.length > 0 && <p className="border-t border-gray-100 pt-3 text-sm font-bold text-gray-800">بيانات تظهر في العقد</p>}
+            {contractVars.map((v) => (
+              <div key={v.key}>
+                <label className="label" htmlFor={`emp-${v.key}`}>{variableLabel(v.key)}</label>
+                <input
+                  id={`emp-${v.key}`}
+                  className="input"
+                  maxLength={200}
+                  placeholder={v.source === "employee" ? "يكتبها الموظف عند التوقيع" : ""}
+                  value={editing.extra?.[v.key] ?? ""}
+                  onChange={(e) => setEditing({ ...editing, extra: { ...(editing.extra ?? {}), [v.key]: e.target.value } })}
+                />
+              </div>
+            ))}
           </div>
           <div className="mt-5 flex gap-2">
             <button className="btn-primary flex-1" onClick={saveEmployee}>

@@ -1,4 +1,5 @@
 "use client";
+import { cleanFieldValue, variableLabel } from "@/lib/custom-variables";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
@@ -31,7 +32,7 @@ import {
   renderContractPages,
   type EmployeeInfo,
 } from "@/lib/contract-engine";
-import type { PublicConfig, PublicTemplate } from "@/lib/types";
+import type { ContractField, PublicConfig, PublicTemplate } from "@/lib/types";
 import {
   buildContractVars,
   GENDER_LABEL,
@@ -87,6 +88,8 @@ interface DoneState {
   unregistered?: boolean;
 }
 
+const FIELD_EXAMPLES: Record<string, string> = { الجنسية: "مثال: سعودي", تاريخ_الميلاد: "مثال: 1410/05/12 هـ" };
+
 async function api<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method: body === undefined ? "GET" : "POST",
@@ -125,6 +128,9 @@ export default function SignFlow() {
   const [nationalAddress, setNationalAddress] = useState("");
   const [roleId, setRoleId] = useState("");
   const [gender, setGender] = useState<Gender | "">("");
+  // خانات يذكرها نص العقد ولا يحفظها ملف الموظف (مثل الجنسية)
+  const [fields, setFields] = useState<ContractField[]>([]);
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [lookup, setLookup] = useState<LookupResult | null>(null);
   const [lookingUp, setLookingUp] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -257,6 +263,8 @@ export default function SignFlow() {
         setNationalAddress("");
         setRoleId("");
         setGender("");
+        setFields([]);
+        setFieldValues({});
       }
       setLookup(null);
       setEditing(false);
@@ -287,6 +295,26 @@ export default function SignFlow() {
     return Object.keys(e).length === 0;
   };
 
+  /** خانات العقد الجديدة تأخذ قيمتها المحفوظة، ولا تمسح ما كتبه الموظف */
+  const applyFields = (list: ContractField[]): Record<string, string> => {
+    const saved = Object.fromEntries(list.filter((f) => f.value).map((f) => [f.key, f.value]));
+    setFields(list);
+    setFieldValues((cur) => ({ ...saved, ...cur }));
+    return { ...saved, ...fieldValues };
+  };
+
+  // تظهر الخانات فور معرفة الوظيفة، وأي خطأ يُعرض عند الضغط على «عرض العقد»
+  useEffect(() => {
+    if (!roleId || nationalId.length < 10 || lookingUp || alreadySigned) return;
+    let cancelled = false;
+    api<{ fields: ContractField[] }>("/api/sign/template", { role_id: roleId, national_id: nationalId, token })
+      .then((r) => !cancelled && applyFields(r.fields))
+      .catch(() => !cancelled && setFields([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [roleId, nationalId, lookingUp, alreadySigned, token]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const goToContract = async () => {
     setFormError(null);
     if (!validate()) return;
@@ -297,9 +325,17 @@ export default function SignFlow() {
     if (alreadySigned) return;
     setLoadingTemplate(true);
     try {
-      const r = await api<{ role: { id: string; name: string }; template: PublicTemplate }>("/api/sign/template", {
+      const r = await api<{ role: { id: string; name: string }; fields: ContractField[]; template: PublicTemplate }>("/api/sign/template", {
         role_id: roleId,
+        national_id: nationalId,
+        token,
       });
+      const values = applyFields(r.fields);
+      const blank = r.fields.filter((f) => !cleanFieldValue(values[f.key]));
+      if (blank.length) {
+        setErrors(Object.fromEntries(blank.map((f) => ["f:" + f.key, `يرجى كتابة ${variableLabel(f.key)}`])));
+        return;
+      }
       setTemplate(r.template);
       setRoleName(r.role.name);
       setStep("contract");
@@ -325,8 +361,9 @@ export default function SignFlow() {
   );
 
   const vars = useMemo(
-    () =>
-      buildContractVars({
+    () => ({
+      ...Object.fromEntries(fields.map((f) => [f.key, cleanFieldValue(fieldValues[f.key])])),
+      ...buildContractVars({
         name: normalizeName(fullName),
         nationalId,
         phone: normalizePhone(phone, cc),
@@ -338,7 +375,8 @@ export default function SignFlow() {
         countryCode: cc,
         date: signDate,
       }),
-    [fullName, nationalId, phone, email, nationalAddress, cc, roleName, config, signDate],
+    }),
+    [fullName, nationalId, phone, email, nationalAddress, cc, roleName, config, signDate, fields, fieldValues],
   );
 
   const fetchCopy = async (thenEdit = false) => {
@@ -404,6 +442,7 @@ export default function SignFlow() {
         gender,
         token,
         template_version: template.version,
+        fields: Object.fromEntries(fields.map((f) => [f.key, cleanFieldValue(fieldValues[f.key])])),
       });
 
       setSubmitting("جارٍ رفع العقد وحفظه في الأرشيف…");
@@ -795,6 +834,22 @@ export default function SignFlow() {
                     ))}
                   </select>
                 </Field>
+
+                {fields.map((f) => (
+                  <Field key={f.key} label={variableLabel(f.key)} required error={errors["f:" + f.key]} hint="تُكتب في عقدك كما تدخلها">
+                    <input
+                      className="input"
+                      maxLength={200}
+                      aria-label={variableLabel(f.key)}
+                      placeholder={FIELD_EXAMPLES[f.key]}
+                      value={fieldValues[f.key] ?? ""}
+                      onChange={(e) => {
+                        setFieldValues((x) => ({ ...x, [f.key]: e.target.value }));
+                        setErrors((x) => ({ ...x, ["f:" + f.key]: "" }));
+                      }}
+                    />
+                  </Field>
+                ))}
               </>
             )}
           </div>
