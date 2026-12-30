@@ -2,7 +2,7 @@ import "server-only";
 import type { DbClient as SupabaseClient } from "@/lib/db/client-types";
 import { newSecret, sha256 } from "./server-data";
 import { toPublicTemplate } from "./template-public";
-import { BUCKET_SIGNED, type AssociationSignatory, type AppSettings, type ContractTemplate, type ContractVariable, type Letterhead, type PublicTemplate, type Representative } from "./types";
+import { BUCKET_SIGNED, type AssociationSignatory, type AppSettings, type ContractTemplate, type ContractVariable, type PublicTemplate, type RestyledLook, type TemplateSnapshot } from "./types";
 import {
   contractFileName,
   fillVariables,
@@ -84,13 +84,15 @@ export async function applyEdit(
 
   let association: RegenPayload["association"] = null;
   if (c.assoc_signed_at && opts.byEmployee) {
-    const old = [c.pdf_path, c.image_path, c.assoc_signature_path, c.assoc_stamp_path].filter(Boolean) as string[];
+    const old = [c.pdf_path, c.image_path, c.assoc_signature_path, c.assoc_stamp_path, c.signed_pdf_path, c.signed_image_path].filter(Boolean) as string[];
     const reset = {
       approval_status: "pending",
       pdf_path: c.original_pdf_path,
       image_path: c.original_image_path,
       original_pdf_path: null,
       original_image_path: null,
+      signed_pdf_path: null,
+      signed_image_path: null,
       assoc_name: null,
       assoc_title: null,
       assoc_signature_path: null,
@@ -139,6 +141,16 @@ export async function readDataUrl(sb: SupabaseClient, path: string): Promise<str
   return `data:${data.type || "image/png"};base64,${Buffer.from(await data.arrayBuffer()).toString("base64")}`;
 }
 
+/** قالب عقد حُدّث شكله: نص ما وُقّع عليه وقيم متغيراته، بالشكل المحفوظ معه */
+export function restyledTemplate(t: ContractTemplate, settings: AppSettings, variables: ContractVariable[], look: RestyledLook): PublicTemplate {
+  return toPublicTemplate(
+    { ...t, ...look.format, mode: "editor", body_html: look.body_html },
+    { ...settings, contract_variables: variables, representative: look.representative },
+    look.letterhead,
+    look.layout,
+  );
+}
+
 /** القالب وتوقيع الموظف لإعادة إصدار العقد، أو null إن تغيّر القالب بعد التوقيع */
 export async function loadRegenSource(
   sb: SupabaseClient,
@@ -148,7 +160,14 @@ export async function loadRegenSource(
 ): Promise<{ template: PublicTemplate; signature_data_url: string } | null> {
   if (!c.template_id || !c.signature_path || !c.pdf_path || !c.image_path) return null;
   const { data: t } = await sb.from("contract_templates").select("*").eq("id", c.template_id).maybeSingle();
-  const snapshot = c.template_snapshot as { updated_at?: string; variables?: ContractVariable[]; letterhead?: Letterhead | null; layout?: number; representative?: Representative | null } | null;
+  const snapshot = c.template_snapshot as TemplateSnapshot | null;
+  // حُدّث شكل العقد بعد توقيعه: نصه وشكله محفوظان معه، فلا يلزم بقاء القالب كما كان
+  const look = snapshot?.restyled;
+  if (t && look && (t.background_path ?? null) === look.format.background_path) {
+    const signature = await readDataUrl(sb, c.signature_path);
+    return signature ? { template: restyledTemplate(t as ContractTemplate, settings, snapshot?.variables ?? [], look), signature_data_url: signature } : null;
+  }
+  if (look) return null;
   const snapVersion = snapshot?.updated_at;
   // نفس اللحظة قد تُقرأ بصيغتين (‎.614155+00:00 مع الوظيفة، و ‎.614Z مباشرة)، فتُقارن كوقت لا كنص
   if (!t || !snapVersion || Date.parse((t as ContractTemplate).updated_at) !== Date.parse(snapVersion)) return null;

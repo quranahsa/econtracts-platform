@@ -79,7 +79,7 @@ export default function LetterheadCard() {
         <img src={current.url} alt="كليشة العقود" className={cn("aspect-[210/297] w-32 rounded-lg bg-white ring-1 ring-gray-200", !enabled && "opacity-40")} />
         <div className="min-w-0 flex-1 space-y-3">
           <p className="text-xs text-gray-500">
-            تظهر خلف كل صفحة من العقود المكتوبة بالمحرر، في المعاينة وملف PDF. العقود الموقّعة سابقاً لا تتغير، والعقد الذي له كليشة خاصة يبقى عليها.
+            تظهر خلف كل صفحة من العقود المكتوبة بالمحرر، في المعاينة وملف PDF. العقود الموقّعة سابقاً يُحدَّث شكلها بزر «تحديث شكل كل العقود الموقّعة»، والعقد الذي له كليشة خاصة يبقى عليها.
           </p>
           <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
             <input

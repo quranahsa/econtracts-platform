@@ -121,6 +121,9 @@ export interface ContractRow {
   assoc_signed_at?: string | null;
   original_pdf_path?: string | null;
   original_image_path?: string | null;
+  /** الملف كما كان قبل تحديث شكله */
+  signed_pdf_path?: string | null;
+  signed_image_path?: string | null;
   role_name: string;
   folder_name: string;
   file_name: string;
@@ -191,6 +194,30 @@ export interface AssociationSignatory {
   stamp_data_url?: string | null;
 }
 
+/** شكل أُعيد به إصدار عقد بعد توقيعه، والنص نصّ ما وُقّع عليه */
+export interface RestyledLook {
+  key: string;
+  at: string;
+  by: string | null;
+  layout: number;
+  letterhead: Letterhead | null;
+  body_html: string;
+  representative: Representative | null;
+  format: Pick<ContractTemplate, "margins" | "font_size" | "signature_box" | "show_employee_block" | "signature_placement" | "signature_size" | "background_path">;
+}
+
+/** ما يُحفظ مع العقد من القالب وقت التوقيع */
+export interface TemplateSnapshot {
+  mode?: string;
+  body_html?: string;
+  updated_at?: string;
+  variables?: ContractVariable[];
+  letterhead?: Letterhead | null;
+  layout?: number;
+  representative?: Representative | null;
+  restyled?: RestyledLook;
+}
+
 export const BUCKET_TEMPLATES = "templates";
 export const BUCKET_SIGNED = "signed-contracts";
 
@@ -203,6 +230,8 @@ export const CONTRACT_FILE_COLUMNS = [
   "assoc_stamp_path",
   "original_pdf_path",
   "original_image_path",
+  "signed_pdf_path",
+  "signed_image_path",
 ] as const;
 
 export function contractFiles(c: Partial<Record<(typeof CONTRACT_FILE_COLUMNS)[number], string | null>>): string[] {

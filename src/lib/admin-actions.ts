@@ -284,3 +284,32 @@ export function rejectPendingContract(settings: AppSettings, contractId: string,
     callEdit<WaResult>({ action: "reject_contract", contract_id: contractId, reason, force_manual: manual }),
   );
 }
+
+export interface RestyleItem {
+  id: string;
+  name: string;
+  text_changed: boolean;
+}
+
+/** العقود الموقّعة التي ما زالت بشكل سابق (كليشة أو تنسيق) */
+export async function loadRestyle(): Promise<{ total: number; unsupported: number; items: RestyleItem[] }> {
+  const r = await fetch("/api/admin/restyle", { cache: "no-store" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error ?? "تعذر قراءة العقود الموقّعة");
+  return j;
+}
+
+/** يعيد إصدار عقد موقّع بالشكل الحالي، بنفس نصه وتواقيعه */
+export async function restyleContract(settings: AppSettings, id: string): Promise<void> {
+  const call = async (body: object) => {
+    const r = await fetch("/api/admin/restyle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error ?? "تعذر تحديث العقد");
+    return j;
+  };
+  const p = await call({ action: "prepare", id });
+  if (p.done) return;
+  const { regenerateAndUpload } = await import("./contract-regen");
+  await regenerateAndUpload(p.regen, p.data, settings.org_name, settings.default_country_code);
+  await call({ action: "finish", id, key: p.key, version: p.version });
+}

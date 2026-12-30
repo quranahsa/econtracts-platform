@@ -10,6 +10,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  History,
   Image as ImageIcon,
   Link2,
   Loader2,
@@ -22,6 +23,7 @@ import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
 import { toast } from "@/components/admin/toast";
 import Modal from "@/components/admin/Modal";
 import AssociationSignModal from "@/components/admin/AssociationSignModal";
+import RestyleCard from "@/components/admin/RestyleCard";
 import { confirmDialog } from "@/components/admin/confirm";
 import { downloadSigned, fetchAll, openSigned, sendEditLink } from "@/lib/admin-actions";
 import { downloadBlob } from "@/lib/contract-engine";
@@ -68,7 +70,7 @@ export default function ArchivePage() {
         );
       let data: ContractRow[];
       try {
-        data = await fetchWith(cols + ",national_address,approval_status,assoc_name,assoc_title,assoc_signature_path,assoc_stamp_path,assoc_signed_at,original_pdf_path,original_image_path");
+        data = await fetchWith(cols + ",national_address,approval_status,assoc_name,assoc_title,assoc_signature_path,assoc_stamp_path,assoc_signed_at,original_pdf_path,original_image_path,signed_pdf_path,signed_image_path");
       } catch {
         // قبل تطبيق 006: بدون أعمدة الاعتماد والعنوان
         data = await fetchWith(cols);
@@ -237,6 +239,7 @@ export default function ArchivePage() {
         }
       />
 
+      <RestyleCard onDone={load} />
       <div className="card mb-4 flex flex-wrap items-center gap-3 p-3">
         {pendingCount > 0 && can("requests.view") && (
           <a href="/admin/requests" className="badge inline-flex items-center gap-1 bg-amber-50 px-3 py-1.5 text-amber-800">
@@ -403,6 +406,16 @@ export default function ArchivePage() {
                         onClick={() => openSigned(supabase, r.image_path!).catch((e) => toast(e.message, "error"))}
                       >
                         <ImageIcon className="size-3.5" /> صورة
+                      </button>
+                    )}
+                    {r.signed_pdf_path && (
+                      <button
+                        className="btn-ghost p-2"
+                        aria-label="النسخة السابقة"
+                        title="تنزيل ملف العقد كما كان قبل تحديث شكله"
+                        onClick={() => downloadSigned(supabase, r.signed_pdf_path!, `${r.file_name} - قبل تحديث الشكل.pdf`).catch((e) => toast(e.message, "error"))}
+                      >
+                        <History className="size-4" />
                       </button>
                     )}
                     {can("employees.edit") && (<button

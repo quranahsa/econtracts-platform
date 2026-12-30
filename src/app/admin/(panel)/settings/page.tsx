@@ -4,6 +4,7 @@ import Link from "next/link";
 import AssociationCard from "@/components/admin/AssociationCard";
 import BackupsCard from "@/components/admin/BackupsCard";
 import LetterheadCard from "@/components/admin/LetterheadCard";
+import RestyleCard from "@/components/admin/RestyleCard";
 import SanadCard from "@/components/admin/SanadCard";
 import { Building2, ChevronLeft, ImagePlus, Loader2, MessageCircle, Save, Send, ShieldCheck, Trash2, Users } from "lucide-react";
 import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
@@ -308,6 +309,7 @@ function SettingsForm() {
       </Section>
 
       <LetterheadCard />
+      <RestyleCard refresh={`${settings.letterhead_enabled}|${settings.letterhead_path}|${JSON.stringify(settings.letterhead_margins)}`} />
 
       <AssociationCard>
         <Toggle

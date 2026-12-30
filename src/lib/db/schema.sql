@@ -201,6 +201,8 @@ alter table public.contracts add column if not exists assoc_signed_at timestampt
 alter table public.contracts add column if not exists assoc_signed_by uuid;
 alter table public.contracts add column if not exists original_pdf_path text;           -- نسخة الموظف قبل توقيع الجمعية
 alter table public.contracts add column if not exists original_image_path text;
+alter table public.contracts add column if not exists signed_pdf_path text;             -- الملف قبل تحديث شكله (الكليشة والتنسيق)
+alter table public.contracts add column if not exists signed_image_path text;
 
 -- ---------------------------------------------------------------------
 -- 7) سجل رسائل واتساب
