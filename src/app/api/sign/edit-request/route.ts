@@ -1,7 +1,7 @@
 import { cleanEditData, currentSignedContract } from "@/lib/edit-apply";
 import { errorJson, isUuid, json, loadSettings } from "@/lib/server-data";
 import { getServiceSupabase } from "@/lib/supabase/server";
-import { normalizeNationalId, normalizePhone } from "@/lib/utils";
+import { normalizeNationalId, phoneMatches } from "@/lib/utils";
 
 /**
  * طلب تعديل بيانات من موظف وقّع عقده: يُحفظ كطلب "بانتظار الاعتماد" لتراجعه الإدارة.
@@ -22,7 +22,7 @@ export async function POST(req: Request) {
     const settings = await loadSettings();
     const cc = settings.default_country_code;
 
-    let q = sb.from("employees").select("id,full_name,phone,email");
+    let q = sb.from("employees").select("id,full_name,phone,phone2,email");
     const byToken = isUuid(b.token);
     if (byToken) q = q.eq("invite_token", b.token!);
     else {
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
     }
     const { data: emp } = await q.maybeSingle();
     if (!emp) return errorJson("لم يتم العثور على الموظف", 404);
-    if (!byToken && (!emp.phone || normalizePhone(b.verify_phone ?? "", cc) !== emp.phone)) {
+    if (!byToken && !phoneMatches(b.verify_phone, emp, cc)) {
       return errorJson("رقم الجوال لا يطابق الرقم المسجل لدى الموارد البشرية", 403);
     }
 

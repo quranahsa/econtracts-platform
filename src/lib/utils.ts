@@ -54,8 +54,15 @@ export function isValidSaudiId(id: string): boolean {
   return sum % 10 === 0;
 }
 
-export function validateNationalId(id: string, strict: boolean): string | null {
+/** رقم من 10 خانات لا يجتاز التحقق: يستطيع المشرف قبوله بعد مطابقته بصورة الهوية */
+export function isConfirmableId(id: string): boolean {
+  return /^\d{10}$/.test(id) && !isValidSaudiId(id);
+}
+
+/** confirmed: قبِله المشرف صراحة (employees.id_confirmed) */
+export function validateNationalId(id: string, strict: boolean, confirmed = false): string | null {
   if (!id) return "رقم الهوية مطلوب";
+  if (confirmed && isConfirmableId(id)) return null;
   if (strict) {
     if (!/^\d{10}$/.test(id)) return "رقم الهوية يجب أن يتكون من 10 أرقام";
     if (!/^[12]/.test(id)) return "رقم الهوية يجب أن يبدأ بـ 1 أو 2";
@@ -85,6 +92,12 @@ export function validatePhone(phone: string): string | null {
   if (phone.startsWith("966") && !/^9665\d{8}$/.test(phone))
     return "رقم الجوال السعودي يجب أن يكون بصيغة 05XXXXXXXX";
   return null;
+}
+
+/** هل الرقم المدخل هو أحد جوالَي الموظف المسجلين؟ */
+export function phoneMatches(input: string | null | undefined, emp: { phone?: string | null; phone2?: string | null }, countryCode = "966"): boolean {
+  const p = normalizePhone(input ?? "", countryCode);
+  return Boolean(p) && (p === emp.phone || p === emp.phone2);
 }
 
 /** عرض الجوال بصيغة محلية */

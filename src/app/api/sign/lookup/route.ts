@@ -16,7 +16,7 @@ export async function POST(req: Request) {
 
     let query = sb
       .from("employees")
-      .select("id,full_name,national_id,phone,email,role_id,national_address,gender,job_roles(name)");
+      .select("id,full_name,national_id,phone,phone2,id_confirmed,email,role_id,national_address,gender,job_roles(name)");
     let byToken = false;
     if (body.token && isUuid(body.token)) {
       query = query.eq("invite_token", body.token);
@@ -57,6 +57,8 @@ export async function POST(req: Request) {
         gender: current ? undefined : (emp.gender ?? null),
         name_complete: !validateFullName(emp.full_name),
         phone_masked: maskPhone(emp.phone, cc),
+        phone2_masked: emp.phone2 ? maskPhone(emp.phone2, cc) : null,
+        id_confirmed: Boolean(emp.id_confirmed),
       },
       already_signed: Boolean(current),
       // عقد من هوية غير مسجلة: موقّع وبانتظار اعتماد الإدارة قبل استلامه

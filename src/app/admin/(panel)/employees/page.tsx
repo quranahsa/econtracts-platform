@@ -28,6 +28,7 @@ import {
   displayPhone,
   GENDER_LABEL,
   type Gender,
+  isConfirmableId,
   missingFields,
   normalizeEmail,
   normalizeName,
@@ -48,6 +49,9 @@ interface Employee {
   full_name: string;
   national_id: string;
   phone: string | null;
+  phone2?: string | null;
+  /** قبِل المشرف رقم الهوية رغم عدم اجتيازه التحقق */
+  id_confirmed?: boolean;
   email: string | null;
   national_address?: string | null;
   role_id: string | null;
@@ -65,6 +69,11 @@ interface ParsedRow {
   full_name: string;
   national_id: string;
   phone: string;
+  phone2: string;
+  /** رقم هوية لا يجتاز التحقق، ويمكن للمشرف قبوله (idConfirmed) */
+  idError: string | null;
+  confirmable: boolean;
+  idConfirmed: boolean;
   email: string;
   national_address: string;
   role: string;
@@ -82,6 +91,7 @@ const ALIASES = {
   name: ["الاسم الكامل", "اسم الموظف", "الاسم", "full name", "full_name", "name"],
   nid: ["رقم الهوية", "الهوية", "رقم الإقامة", "الإقامة", "السجل المدني", "national_id", "national id", "id number", "id"],
   phone: ["رقم الجوال", "الجوال", "رقم الهاتف", "الهاتف", "الموبايل", "phone", "mobile"],
+  phone2: ["رقم الجوال الثاني", "الجوال الثاني", "رقم الجوال 2", "الجوال 2", "جوال 2", "جوال ثاني", "جوال ثان", "جوال آخر", "جوال إضافي", "phone2", "phone 2", "mobile 2"],
   email: ["البريد الإلكتروني", "البريد الالكتروني", "البريد", "الإيميل", "الايميل", "ايميل", "email", "e-mail", "mail"],
   role: ["الوظيفة", "المسمى الوظيفي", "المسمى", "role", "job", "position"],
   address: ["العنوان الوطني المختصر", "العنوان المختصر", "العنوان الوطني", "national address", "short address", "address"],
@@ -98,21 +108,29 @@ const normRole = (s: string) => normHeader(s).replace(/ة$/, "ه");
 
 function detectColumns(header: unknown[]): Record<keyof typeof ALIASES, number> | null {
   const h = header.map(normHeader);
-  const find = (aliases: string[], exact = false) => {
+  const find = (aliases: string[], exact = false, skip = -1) => {
     for (const a of aliases.map(normHeader)) {
-      const i = h.findIndex((x) => x === a);
+      const i = h.findIndex((x, k) => k !== skip && x === a);
       if (i >= 0) return i;
     }
     if (exact) return -1;
     for (const a of aliases.map(normHeader)) {
       if (a.length < 3) continue;
-      const i = h.findIndex((x) => x.includes(a));
+      const i = h.findIndex((x, k) => k !== skip && x.includes(a));
       if (i >= 0) return i;
     }
     return -1;
   };
-  const cols = { name: find(ALIASES.name), nid: find(ALIASES.nid), phone: find(ALIASES.phone), email: find(ALIASES.email), role: find(ALIASES.role), address: find(ALIASES.address), gender: find(ALIASES.gender, true) }; // مطابقة تامة حتى لا يُقرأ عمود «الجنسية»
+  // عمود الجوال الثاني أولاً حتى لا يُقرأ على أنه الأساسي
+  const phone2 = find(ALIASES.phone2);
+  const cols = { name: find(ALIASES.name), nid: find(ALIASES.nid), phone: find(ALIASES.phone, false, phone2), phone2, email: find(ALIASES.email), role: find(ALIASES.role), address: find(ALIASES.address), gender: find(ALIASES.gender, true) }; // مطابقة تامة حتى لا يُقرأ عمود «الجنسية»
   return cols.name >= 0 && cols.nid >= 0 ? cols : null;
+}
+
+/** قبول رقم الهوية في صف الاستيراد أو التراجع عنه؛ بقية أخطاء الصف تبقى كما هي */
+function withIdConfirmed(r: ParsedRow, ok: boolean): ParsedRow {
+  const rest = r.errors.filter((x) => x !== r.idError);
+  return { ...r, idConfirmed: ok, errors: ok || !r.idError ? rest : [r.idError, ...rest] };
 }
 
 export default function EmployeesPage() {
@@ -186,16 +204,20 @@ export default function EmployeesPage() {
     if (!parsed?.length) return;
     let cancelled = false;
     void (async () => {
-      const nids = [...new Set(parsed.filter((r) => !r.errors.length).map((r) => r.national_id))];
+      const nids = [...new Set(parsed.filter((r) => !r.errors.length || r.confirmable).map((r) => r.national_id))];
       const map = new Map<string, Employee>();
       for (let i = 0; i < nids.length; i += 500) {
         const { data } = await supabase
           .from("employees")
-          .select("id,full_name,national_id,phone,email,national_address,role_id,source,invite_token,gender,extra")
+          .select("id,full_name,national_id,phone,phone2,id_confirmed,email,national_address,role_id,source,invite_token,gender,extra")
           .in("national_id", nids.slice(i, i + 500));
         ((data as Employee[]) ?? []).forEach((e) => map.set(e.national_id, e));
       }
-      if (!cancelled) setExistingByNid(map);
+      if (cancelled) return;
+      setExistingByNid(map);
+      // رقم قبِله المشرف سابقاً لا يُطلب قبوله من جديد
+      const known = (r: ParsedRow) => Boolean(r.idError && !r.idConfirmed && r.confirmable && map.get(r.national_id)?.id_confirmed);
+      if (parsed.some(known)) setParsed(parsed.map((r) => (known(r) ? withIdConfirmed(r, true) : r)));
     })();
     return () => {
       cancelled = true;
@@ -214,10 +236,10 @@ export default function EmployeesPage() {
     // عمود لكل متغير تدخله الإدارة لكل موظف
     const extraCols = contractVars.filter((v) => v.source === "admin").map((v) => variableLabel(v.key));
     const ws = XLSX.utils.aoa_to_sheet([
-      ["الاسم", "رقم الهوية", "رقم الجوال", "البريد الإلكتروني", "الوظيفة", "العنوان الوطني المختصر", "الجنس", ...extraCols],
-      ["أحمد محمد عبدالله العلي", "1012345672", "0501234567", "ahmad@example.com", roles[0]?.name ?? "معلم", "RRRD2929", scope ? GENDER_LABEL[scope] : "ذكر"],
+      ["الاسم", "رقم الهوية", "رقم الجوال", "رقم الجوال الثاني", "البريد الإلكتروني", "الوظيفة", "العنوان الوطني المختصر", "الجنس", ...extraCols],
+      ["أحمد محمد عبدالله العلي", "1012345672", "0501234567", "", "ahmad@example.com", roles[0]?.name ?? "معلم", "RRRD2929", scope ? GENDER_LABEL[scope] : "ذكر"],
     ]);
-    ws["!cols"] = [{ wch: 30 }, { wch: 15 }, { wch: 15 }, { wch: 26 }, { wch: 15 }, { wch: 22 }, { wch: 10 }];
+    ws["!cols"] = [{ wch: 30 }, { wch: 15 }, { wch: 15 }, { wch: 18 }, { wch: 26 }, { wch: 15 }, { wch: 22 }, { wch: 10 }];
     const wb = XLSX.utils.book_new();
     wb.Workbook = { Views: [{ RTL: true }] };
     XLSX.utils.book_append_sheet(wb, ws, "الموظفون");
@@ -235,7 +257,7 @@ export default function EmployeesPage() {
       let cols = headerIdx >= 0 ? detectColumns(raw[headerIdx] as unknown[])! : null;
       if (!cols) {
         // بدون صف عناوين: الترتيب الافتراضي (الاسم، الهوية، الجوال، الوظيفة)
-        cols = { name: 0, nid: 1, phone: 2, email: -1, role: 3, address: -1, gender: -1 };
+        cols = { name: 0, nid: 1, phone: 2, phone2: -1, email: -1, role: 3, address: -1, gender: -1 };
         headerIdx = -1;
       }
       const header = headerIdx >= 0 ? (raw[headerIdx] as unknown[]).map(normHeader) : [];
@@ -251,6 +273,7 @@ export default function EmployeesPage() {
         const full_name = normalizeName(get(cols!.name));
         const national_id = normalizeNationalId(get(cols!.nid));
         const phone = normalizePhone(get(cols!.phone), cc);
+        const phone2 = normalizePhone(get(cols!.phone2), cc);
         const role = normalizeName(get(cols!.role));
         const email = normalizeEmail(get(cols!.email));
         const national_address = normalizeNationalAddress(get(cols!.address));
@@ -259,7 +282,8 @@ export default function EmployeesPage() {
         const errors: string[] = [];
         const warnings: string[] = [];
         const idErr = validateNationalId(national_id, settings.strict_id_validation);
-        if (idErr) errors.push(national_id ? idErr : "رقم الهوية مفقود");
+        const idError = idErr && (national_id ? idErr : "رقم الهوية مفقود");
+        if (idError) errors.push(idError);
         if (national_id && seen.has(national_id)) errors.push("رقم هوية مكرر في الملف");
         seen.add(national_id);
         if (!full_name) warnings.push("الاسم ناقص");
@@ -267,6 +291,8 @@ export default function EmployeesPage() {
         const phoneOk = phone && !validatePhone(phone);
         if (!phone) warnings.push("الجوال ناقص");
         else if (!phoneOk) warnings.push("الجوال غير صحيح (لن يُحفظ)");
+        const phone2Ok = phone2 && !validatePhone(phone2);
+        if (phone2 && !phone2Ok) warnings.push("الجوال الثاني غير صحيح (لن يُحفظ)");
         const emailOk = email && !validateEmail(email);
         if (!email) warnings.push("البريد ناقص");
         else if (!emailOk) warnings.push("البريد غير صحيح (لن يُحفظ)");
@@ -285,6 +311,10 @@ export default function EmployeesPage() {
           full_name,
           national_id,
           phone: phoneOk ? phone : "",
+          phone2: phone2Ok && phone2 !== phone ? phone2 : "",
+          idError,
+          confirmable: Boolean(idErr) && isConfirmableId(national_id),
+          idConfirmed: false,
           email: emailOk ? email : "",
           national_address: addressOk ? national_address : "",
           role,
@@ -351,6 +381,7 @@ export default function EmployeesPage() {
       }
       // دمج مع البيانات الموجودة: الخانة الفارغة في الملف لا تمسح قيمة محفوظة مسبقاً
       const byNid = existingByNid;
+      const hasPhone2 = parsed.some((r) => r.phone2);
       const hasExtra = parsed.some((r) => Object.keys(r.extra).length);
       const valid = parsed
         .filter((r) => !r.errors.length)
@@ -359,7 +390,10 @@ export default function EmployeesPage() {
           return {
             full_name: r.full_name || old?.full_name || "",
             national_id: r.national_id,
-            phone: r.phone || old?.phone || null,
+            // من ليس له إلا الجوال الثاني يصبح هو الأساسي حتى تصله الرسائل
+            phone: r.phone || old?.phone || r.phone2 || null,
+            ...(hasPhone2 ? { phone2: (r.phone || old?.phone ? r.phone2 : "") || old?.phone2 || null } : {}),
+            id_confirmed: r.idConfirmed || Boolean(old?.id_confirmed),
             email: r.email || old?.email || null,
             ...(hasAddressCol ? { national_address: r.national_address || old?.national_address || null } : {}),
             ...(hasGenderCol ? { gender: r.gender || old?.gender || scope || null } : {}),
@@ -402,13 +436,20 @@ export default function EmployeesPage() {
     if (!editing) return;
     const full_name = normalizeName(editing.full_name ?? "");
     const national_id = normalizeNationalId(editing.national_id ?? "");
-    const phone = normalizePhone(editing.phone ?? "", cc);
+    const phone1 = normalizePhone(editing.phone ?? "", cc);
+    const second = normalizePhone(editing.phone2 ?? "", cc);
+    // من ليس له إلا الجوال الثاني يصبح هو الأساسي حتى تصله الرسائل
+    const phone = phone1 || second;
+    const phone2 = phone1 ? second : "";
+    const id_confirmed = Boolean(editing.id_confirmed) && isConfirmableId(national_id);
     const email = normalizeEmail(editing.email ?? "");
     const national_address = normalizeNationalAddress(editing.national_address ?? "");
     // الهوية فقط إلزامية؛ الخانات الفارغة مسموحة (تظهر كبيانات ناقصة)، أما القيمة المكتوبة فيجب أن تكون صحيحة
     const err =
-      validateNationalId(national_id, settings.strict_id_validation) ||
+      validateNationalId(national_id, settings.strict_id_validation, id_confirmed) ||
       (phone && validatePhone(phone)) ||
+      (phone2 && validatePhone(phone2)) ||
+      (phone2 && phone2 === phone && "الجوال الثاني مطابق للأول") ||
       (email && validateEmail(email)) ||
       (national_address && validateNationalAddress(national_address));
     if (err) {
@@ -419,6 +460,8 @@ export default function EmployeesPage() {
       full_name,
       national_id,
       phone: phone || null,
+      phone2: phone2 || null,
+      id_confirmed,
       email: email || null,
       // يُرسل فقط إن وُجدت قيمة (حتى لا يفشل الحفظ قبل تطبيق 006)
       ...(national_address || editing.national_address != null ? { national_address: national_address || null } : {}),
@@ -570,7 +613,7 @@ export default function EmployeesPage() {
           <div>
             <h2 className="font-bold text-gray-900">رفع ملف إكسل (Excel/CSV)</h2>
             <p className="mt-1 text-sm text-gray-500">
-              الأعمدة: <b>الاسم الثلاثي</b>، <b>رقم الهوية</b>، <b>رقم الجوال</b>، <b>البريد الإلكتروني</b>، <b>الوظيفة</b>، <b>العنوان الوطني المختصر</b>، <b>الجنس</b> (ذكر أو أنثى). رقم الهوية فقط إلزامي، والبيانات الناقصة تُستورد وتظهر بعلامة لإكمالها. الموظفون الموجودون مسبقاً تُحدَّث بياناتهم دون مسح ما هو محفوظ.
+              الأعمدة: <b>الاسم الثلاثي</b>، <b>رقم الهوية</b>، <b>رقم الجوال</b>، <b>رقم الجوال الثاني</b> (اختياري)، <b>البريد الإلكتروني</b>، <b>الوظيفة</b>، <b>العنوان الوطني المختصر</b>، <b>الجنس</b> (ذكر أو أنثى). رقم الهوية فقط إلزامي، والبيانات الناقصة تُستورد وتظهر بعلامة لإكمالها. الموظفون الموجودون مسبقاً تُحدَّث بياناتهم دون مسح ما هو محفوظ.
             </p>
           </div>
           <button className="btn-outline" onClick={downloadTemplate}>
@@ -644,6 +687,7 @@ export default function EmployeesPage() {
                       <td className="px-3 py-1.5 tabular-nums">{r.national_id}</td>
                       <td className="px-3 py-1.5 tabular-nums" dir="ltr" style={{ textAlign: "right" }}>
                         {displayPhone(r.phone, cc)}
+                        {r.phone2 && <span className="block text-gray-500">{displayPhone(r.phone2, cc)}</span>}
                       </td>
                       {hasEmailCol && (
                         <td className="px-3 py-1.5" dir="ltr" style={{ textAlign: "right" }}>
@@ -671,6 +715,18 @@ export default function EmployeesPage() {
                         ) : (
                           <CheckCircle2 className="size-4 text-brand-600" />
                         )}
+                        {r.confirmable && (
+                          <label className="mt-1 flex w-fit cursor-pointer items-center gap-1.5 font-medium text-gray-700">
+                            <input
+                              type="checkbox"
+                              className="accent-brand-600"
+                              checked={r.idConfirmed}
+                              disabled={Boolean(importing)}
+                              onChange={(e) => setParsed(parsed.map((x) => (x.line === r.line ? withIdConfirmed(x, e.target.checked) : x)))}
+                            />
+                            طابقته بصورة الهوية، اقبل الرقم
+                          </label>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -688,7 +744,7 @@ export default function EmployeesPage() {
             </div>
             <p className="mt-2 text-xs text-gray-500">
               {summary.incomplete > 0 && "الصفوف ذات البيانات الناقصة تُستورد، وتظهر بعلامة في القائمة لإكمالها أو مراسلة الموظف. "}
-              {summary.errs > 0 && "الصفوف بدون رقم هوية صحيح لن تُستورد."}
+              {summary.errs > 0 && "الصفوف التي فيها خطأ لن تُستورد. إن كان رقم الهوية مطابقاً لصورة الهوية فاقبله من عمود «الحالة»."}
             </p>
           </div>
         )}
@@ -781,6 +837,11 @@ export default function EmployeesPage() {
                         <span dir="ltr">{displayPhone(e.phone, cc)}</span> ·{" "}
                       </>
                     )}
+                    {e.phone2 && (
+                      <>
+                        <span dir="ltr">{displayPhone(e.phone2, cc)}</span> ·{" "}
+                      </>
+                    )}
                     {e.email && (
                       <>
                         <span dir="ltr">{e.email}</span> ·{" "}
@@ -833,7 +894,7 @@ export default function EmployeesPage() {
                   >
                     <Link2 className="size-4" />
                   </button>)}
-                  {can("employees.edit") && (<button className="btn-ghost p-2" onClick={() => setEditing({ ...e, phone: displayPhone(e.phone ?? "", cc), email: e.email ?? "" })} aria-label="تعديل">
+                  {can("employees.edit") && (<button className="btn-ghost p-2" onClick={() => setEditing({ ...e, phone: displayPhone(e.phone ?? "", cc), phone2: displayPhone(e.phone2 ?? "", cc), email: e.email ?? "" })} aria-label="تعديل">
                     <Pencil className="size-4" />
                   </button>)}
                   {can("employees.delete") && (<button className="btn-ghost p-2 text-red-600" onClick={() => remove(e)} aria-label="حذف">
@@ -870,11 +931,22 @@ export default function EmployeesPage() {
             </div>
             <div>
               <label className="label">رقم الهوية / الإقامة</label>
-              <input className="input" dir="ltr" inputMode="numeric" value={editing.national_id ?? ""} onChange={(e) => setEditing({ ...editing, national_id: e.target.value })} />
+              <input className="input" dir="ltr" inputMode="numeric" value={editing.national_id ?? ""} onChange={(e) => setEditing({ ...editing, national_id: e.target.value, id_confirmed: false })} />
+              {settings.strict_id_validation && isConfirmableId(normalizeNationalId(editing.national_id ?? "")) && (
+                <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
+                  <input type="checkbox" className="mt-1 accent-brand-600" checked={Boolean(editing.id_confirmed)} onChange={(e) => setEditing({ ...editing, id_confirmed: e.target.checked })} />
+                  <span>هذا الرقم لا يجتاز التحقق، وغالباً فيه خطأ كتابة. إن طابقته بصورة الهوية فأشّر هنا لقبوله ليتمكن صاحبه من التوقيع.</span>
+                </label>
+              )}
             </div>
             <div>
               <label className="label">رقم الجوال</label>
               <input className="input" dir="ltr" inputMode="tel" placeholder="05XXXXXXXX" value={editing.phone ?? ""} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} />
+            </div>
+            <div>
+              <label className="label" htmlFor="emp-phone2">رقم الجوال الثاني (اختياري)</label>
+              <input id="emp-phone2" className="input" dir="ltr" inputMode="tel" placeholder="05XXXXXXXX" value={editing.phone2 ?? ""} onChange={(e) => setEditing({ ...editing, phone2: e.target.value })} />
+              <p className="mt-1 text-xs text-gray-500">الرسائل تُرسل إلى الرقم الأول، ويُقبل أي من الرقمين عند التحقق في صفحة التوقيع.</p>
             </div>
             <div>
               <label className="label">البريد الإلكتروني</label>

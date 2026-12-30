@@ -1,7 +1,7 @@
 import { errorJson, isUuid, json, loadSettings } from "@/lib/server-data";
 import { getServiceSupabase } from "@/lib/supabase/server";
 import { BUCKET_SIGNED } from "@/lib/types";
-import { displayPhone, normalizeNationalId, normalizePhone } from "@/lib/utils";
+import { displayPhone, normalizeNationalId, phoneMatches } from "@/lib/utils";
 
 /**
  * تنزيل نسخة العقد الموقّع للسنة الحالية.
@@ -13,7 +13,7 @@ export async function POST(req: Request) {
     const sb = getServiceSupabase();
     const settings = await loadSettings();
 
-    let q = sb.from("employees").select("id,phone,full_name,email");
+    let q = sb.from("employees").select("id,phone,phone2,full_name,email");
     const byToken = isUuid(b.token);
     if (byToken) q = q.eq("invite_token", b.token!);
     else {
@@ -23,7 +23,7 @@ export async function POST(req: Request) {
     }
     const { data: emp } = await q.maybeSingle();
     if (!emp) return errorJson("لم يتم العثور على الموظف", 404);
-    if (!byToken && normalizePhone(b.phone ?? "", settings.default_country_code) !== emp.phone) {
+    if (!byToken && !phoneMatches(b.phone, emp, settings.default_country_code)) {
       return errorJson("رقم الجوال لا يطابق الرقم المسجل لدى الموارد البشرية", 403);
     }
 

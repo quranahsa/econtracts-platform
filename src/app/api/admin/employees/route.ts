@@ -13,6 +13,8 @@ interface Row {
   full_name: string;
   national_id: string;
   phone: string | null;
+  phone2: string | null;
+  id_confirmed: boolean;
   email: string | null;
   national_address: string | null;
   role_id: string | null;
@@ -28,7 +30,7 @@ function listWhere(f: { q?: string | null; role?: string | null; unset?: boolean
   const q = (f.q ?? "").trim().slice(0, 100);
   if (q) {
     params.push(`%${q.replace(/[\\%_]/g, "\\$&")}%`);
-    conds.push(`(full_name || ' ' || national_id || ' ' || coalesce(phone, '') || ' ' || coalesce(email, '')) ilike $${params.length}`);
+    conds.push(`((full_name || ' ' || national_id || ' ' || coalesce(phone, '') || ' ' || coalesce(email, '')) ilike $${params.length}${/\d/.test(q) ? ` or phone2 ilike $${params.length}` : ""})`);
   }
   if (isUuid(f.role)) {
     params.push(f.role);
@@ -69,7 +71,7 @@ export async function GET(req: Request) {
     const params: unknown[] = [];
     const where = listWhere({ q, role, unset, scope: access.gender_scope }, params);
     const rows = await query<Row>(
-      `select id, full_name, national_id, phone, email, national_address, role_id, source, invite_token, gender, extra
+      `select id, full_name, national_id, phone, phone2, id_confirmed, email, national_address, role_id, source, invite_token, gender, extra
          from employees${where} order by full_name, id`,
       params,
     );

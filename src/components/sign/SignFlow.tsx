@@ -72,6 +72,8 @@ interface LookupResult {
     gender?: Gender | null;
     name_complete?: boolean;
     phone_masked: string;
+    phone2_masked?: string | null;
+    id_confirmed?: boolean;
   };
   already_signed?: boolean;
   approval_pending?: boolean;
@@ -278,7 +280,7 @@ export default function SignFlow() {
   const validate = (): boolean => {
     if (!config) return false;
     const e: Record<string, string> = {};
-    const idErr = validateNationalId(nationalId, config.strict_id_validation);
+    const idErr = validateNationalId(nationalId, config.strict_id_validation, Boolean(lookup?.employee?.id_confirmed));
     if (idErr) e.nationalId = idErr;
     const nErr = validateFullName(fullName);
     if (nErr) e.fullName = nErr;
@@ -620,7 +622,8 @@ export default function SignFlow() {
                       {!lookup.by_token && (
                         <>
                           <p className="mt-1 text-xs text-brand-700/80">
-                            للتحقق، أدخل رقم الجوال المسجل ({lookup.employee.phone_masked})
+                            للتحقق، أدخل رقم الجوال المسجل ({lookup.employee.phone_masked}
+                            {lookup.employee.phone2_masked && <> أو {lookup.employee.phone2_masked}</>})
                           </p>
                           <input
                             className="input mt-2 bg-white tracking-wider"

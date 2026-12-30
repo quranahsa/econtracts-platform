@@ -52,8 +52,7 @@ export async function POST(req: Request) {
     const email = normalizeEmail(b.email ?? "");
     const nationalAddress = normalizeNationalAddress(b.national_address ?? "");
 
-    const idErr = validateNationalId(nationalId, settings.strict_id_validation);
-    if (idErr) return errorJson(idErr);
+    if (!nationalId) return errorJson("رقم الهوية مطلوب");
     const phoneErr = validatePhone(phone);
     if (phoneErr) return errorJson(phoneErr);
     const nameErr = validateFullName(fullName);
@@ -66,9 +65,11 @@ export async function POST(req: Request) {
     // --- الموظف ---
     let { data: emp } = await sb
       .from("employees")
-      .select("id,full_name,national_id,phone,role_id,invite_token,source,gender,extra")
+      .select("id,full_name,national_id,phone,role_id,invite_token,source,gender,extra,id_confirmed")
       .eq("national_id", nationalId)
       .maybeSingle();
+    const idErr = validateNationalId(nationalId, settings.strict_id_validation, Boolean(emp?.id_confirmed));
+    if (idErr) return errorJson(idErr);
 
     // الجنس المسجل لدى الإدارة لا يغيّره الموظف، ويُطلب ممن لم يُسجَّل له
     const gender = emp?.gender ?? b.gender;
@@ -138,7 +139,7 @@ export async function POST(req: Request) {
       const { data: created, error } = await sb
         .from("employees")
         .insert({ full_name: fullName, national_id: nationalId, phone, email, national_address: nationalAddress, role_id: role.id, gender, extra, source: "self" })
-        .select("id,full_name,national_id,phone,role_id,invite_token,source,gender,extra")
+        .select("id,full_name,national_id,phone,role_id,invite_token,source,gender,extra,id_confirmed")
         .single();
       if (error || !created) return errorJson("تعذر تسجيل بيانات الموظف: " + (error?.message ?? ""), 500);
       emp = created;

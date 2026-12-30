@@ -172,7 +172,8 @@ export default function ArchivePage() {
     const email = normalizeEmail(editing.email ?? "");
     const err =
       validateFullName(full_name) ||
-      validateNationalId(national_id, settings.strict_id_validation) ||
+      // رقم لم يتغيّر لا يُعاد فحصه: قد يكون المشرف قبِله في ملف الموظف
+      (national_id !== rows.find((r) => r.id === editing.id)?.national_id && validateNationalId(national_id, settings.strict_id_validation)) ||
       validatePhone(phone) ||
       (email ? validateEmail(email) : null);
     if (err) return toast(err, "error");
