@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { errorJson, isUuid, json, loadRoleWithTemplate, loadContractSettings, newSecret, sha256, templateLetterhead } from "@/lib/server-data";
 import { cleanFieldValue, missingValuesMessage, resolveForEmployee, templateVersion, UNKNOWN_VARIABLES_MESSAGE, usedVariables, variableLabel } from "@/lib/custom-variables";
+import { personRecords, pickRecord } from "@/lib/employee-records";
 import { getServiceSupabase } from "@/lib/supabase/server";
 import { BUCKET_SIGNED, LAYOUT } from "@/lib/types";
 import { directPutUrl } from "@/lib/storage/server";
@@ -30,6 +31,8 @@ interface PrepareBody {
   role_id?: string;
   gender?: string;
   token?: string;
+  /** العقد المختار لمن له أكثر من وظيفة */
+  record?: string;
   template_version?: string;
   /** قيم المتغيرات التي يكتبها الموظف */
   fields?: Record<string, string>;
@@ -63,12 +66,11 @@ export async function POST(req: Request) {
     if (addrErr) return errorJson(addrErr);
 
     // --- الموظف ---
-    let { data: emp } = await sb
-      .from("employees")
-      .select("id,full_name,national_id,phone,role_id,invite_token,source,gender,extra,id_confirmed")
-      .eq("national_id", nationalId)
-      .maybeSingle();
-    const idErr = validateNationalId(nationalId, settings.strict_id_validation, Boolean(emp?.id_confirmed));
+    const ref = { national_id: nationalId, record: b.record, role_id: b.role_id };
+    const { rows: records } = await personRecords(ref, "id,full_name,national_id,phone,role_id,invite_token,source,gender,extra,id_confirmed");
+    let emp = pickRecord(records, ref);
+    if (!emp && records.length) return errorJson("العقد المختار غير متاح، يرجى تحديث الصفحة", 409);
+    const idErr = validateNationalId(nationalId, settings.strict_id_validation, records.some((r) => r.id_confirmed));
     if (idErr) return errorJson(idErr);
 
     // الجنس المسجل لدى الإدارة لا يغيّره الموظف، ويُطلب ممن لم يُسجَّل له

@@ -78,12 +78,19 @@ export async function GET(req: Request) {
     const withMissing = rows.map((r) => ({ ...r, missing: missingFields(r) }));
     const incompleteCount = withMissing.filter((r) => r.missing.length).length;
     const list = onlyIncomplete ? withMissing.filter((r) => r.missing.length) : withMissing;
-    const [all] = await query<{ n: number; no_gender: number }>(
-      `select count(*) as n, count(*) filter (where gender is null) as no_gender from employees where $1::text is null or gender = $1`,
+    const [all] = await query<{ n: number; people: number; no_gender: number }>(
+      `select count(*) as n, count(distinct national_id) as people, count(*) filter (where gender is null) as no_gender from employees where $1::text is null or gender = $1`,
       [access.gender_scope],
     );
     // من تنقصه قيمة متغير في عقد وظيفته لا يستطيع التوقيع
     const shown = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    const counts = new Map(
+      (
+        await query<{ national_id: string; n: number }>(`select national_id, count(*) as n from employees where national_id = any($1) group by national_id`, [
+          shown.map((r) => r.national_id),
+        ])
+      ).map((x) => [x.national_id, x.n]),
+    );
     const [settings, templates] = await Promise.all([
       loadContractSettings(),
       query<{ role_id: string; body_html: string }>(`select role_id, body_html from contract_templates where mode = 'editor' and role_id = any($1::uuid[])`, [
@@ -93,12 +100,14 @@ export async function GET(req: Request) {
     const bodyOf = new Map(templates.map((t) => [t.role_id, t.body_html]));
     const withVars = shown.map((r) => ({
       ...r,
+      records: counts.get(r.national_id) ?? 1,
       missing_vars: resolveForEmployee(bodyOf.get(r.role_id ?? "") ?? "", settings.contract_variables, r.extra).missing,
     }));
     return json({
       rows: redact(access, withVars),
       total: list.length,
       total_all: all?.n ?? 0,
+      people: all?.people ?? 0,
       no_gender: all?.no_gender ?? 0,
       incomplete: incompleteCount,
       page,

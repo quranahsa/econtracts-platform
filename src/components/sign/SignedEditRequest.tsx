@@ -12,7 +12,7 @@ export default function SignedEditRequest({
   onClose,
 }: {
   initial: { full_name: string; phone: string; email: string };
-  verify: { national_id: string; verify_phone: string; token?: string };
+  verify: { national_id: string; verify_phone: string; token?: string; record?: string };
   countryCode: string;
   onClose: () => void;
 }) {

@@ -1,3 +1,4 @@
+import { personRecords, pickRecord } from "@/lib/employee-records";
 import { errorJson, isUuid, json, loadSettings } from "@/lib/server-data";
 import { getServiceSupabase } from "@/lib/supabase/server";
 import { BUCKET_SIGNED } from "@/lib/types";
@@ -9,19 +10,13 @@ import { displayPhone, normalizeNationalId, phoneMatches } from "@/lib/utils";
  */
 export async function POST(req: Request) {
   try {
-    const b = (await req.json().catch(() => ({}))) as { national_id?: string; phone?: string; token?: string };
+    const b = (await req.json().catch(() => ({}))) as { national_id?: string; phone?: string; token?: string; record?: string };
     const sb = getServiceSupabase();
     const settings = await loadSettings();
 
-    let q = sb.from("employees").select("id,phone,phone2,full_name,email");
-    const byToken = isUuid(b.token);
-    if (byToken) q = q.eq("invite_token", b.token!);
-    else {
-      const nid = normalizeNationalId(b.national_id ?? "");
-      if (!nid) return errorJson("رقم الهوية مطلوب");
-      q = q.eq("national_id", nid);
-    }
-    const { data: emp } = await q.maybeSingle();
+    if (!isUuid(b.token) && !normalizeNationalId(b.national_id ?? "")) return errorJson("رقم الهوية مطلوب");
+    const { rows, byToken, tokenRecord } = await personRecords(b, "id,phone,phone2,full_name,email");
+    const emp = pickRecord(rows, b, tokenRecord);
     if (!emp) return errorJson("لم يتم العثور على الموظف", 404);
     if (!byToken && !phoneMatches(b.phone, emp, settings.default_country_code)) {
       return errorJson("رقم الجوال لا يطابق الرقم المسجل لدى الموارد البشرية", 403);

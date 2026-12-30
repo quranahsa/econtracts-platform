@@ -323,6 +323,12 @@ async function scopeWrite(plan: QueryPlan, scope: Gender): Promise<QueryPlan> {
   const inserting = action === "insert" || action === "upsert";
   const rows = (Array.isArray(plan.values) ? plan.values : [plan.values ?? {}]) as Record<string, unknown>[];
   const ownsGender = table === "employees" || table === "job_roles";
+  // هوية مسجلة خارج النطاق (أو لم يُحدَّد جنسها): لا يُضاف لها عقد ولا تُمس بياناتها
+  if (table === "employees" && inserting) {
+    const nids = rows.map((r) => r.national_id).filter(Boolean);
+    const other = await query(`select 1 from employees where national_id = any($1::text[]) and gender is distinct from $2 limit 1`, [nids, scope]);
+    if (other.length) throw new QueryError("رقم الهوية مسجل خارج نطاق صلاحيتك", "42501");
+  }
   if (ownsGender && rows.some((r) => (inserting ? r.gender != null : r.gender !== undefined) && r.gender !== scope)) throw deny();
   if ((table === "job_roles" || table === "contract_templates") && action === "upsert") throw deny();
   if (table === "contract_templates" && action === "update" && rows.some((r) => r.role_id !== undefined)) throw deny();

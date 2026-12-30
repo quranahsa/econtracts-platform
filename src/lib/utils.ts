@@ -136,7 +136,8 @@ export function maskPhone(phone: string, countryCode = "966"): string {
 }
 
 export function normalizeName(input: string): string {
-  return (input ?? "").replace(/\s+/g, " ").trim();
+  // «ھ» الأردية تشبه الهاء العربية في الشكل، وتُفشل البحث والمطابقة
+  return (input ?? "").replace(/\u06BE/g, "ه").replace(/\s+/g, " ").trim();
 }
 
 /** اسم ملف آمن (يحافظ على العربية ويزيل الرموز الممنوعة في أنظمة الملفات) */

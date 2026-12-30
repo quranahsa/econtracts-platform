@@ -18,9 +18,10 @@ export async function POST(req: Request) {
     if (!settings.whatsapp_enabled || !settings.whatsapp_endpoint) return errorJson("بوابة واتساب غير مفعلة");
     const params: unknown[] = [];
     const where = trackingWhere({ q: b.q, role: b.role, status: b.status, scope: access.gender_scope }, params);
+    // من له أكثر من عقد لم يوقّعه تصله رسالة واحدة، ورابطها يفتح كل عقوده
     // نفس فلتر الصفحة، مع قصر التذكير دائماً على من لم يوقّع وله رقم جوال
     const rows = await query<{ id: string }>(
-      `select id from employee_status${where ? `${where} and` : " where"} not is_signed and phone is not null order by full_name limit 20000`,
+      `select id from (select distinct on (national_id) id, full_name from employee_status${where ? `${where} and` : " where"} not is_signed and phone is not null order by national_id, created_at, id) p order by full_name limit 20000`,
       params,
     );
     const base = baseUrl(req, settings);

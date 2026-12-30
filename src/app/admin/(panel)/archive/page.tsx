@@ -133,6 +133,9 @@ export default function ArchivePage() {
       const dir = `${r.contract_year}/${safeFileName(r.folder_name)}`;
       let base = `${dir}/${safeFileName(r.file_name)}`;
       if (used.has(base)) base = `${base} (${r.national_id.slice(-4)})`;
+      // عقدان للشخص نفسه في مجلد واحد
+      if (used.has(base)) base = `${base} - ${safeFileName(r.role_name)}`;
+      for (let i = 2, b = base; used.has(base); i++) base = `${b} ${i}`;
       used.add(base);
       if (r.pdf_path) items.push({ path: r.pdf_path, zipPath: `${base}.pdf` });
       if (withImages && r.image_path) items.push({ path: r.image_path, zipPath: `${base}.jpg` });

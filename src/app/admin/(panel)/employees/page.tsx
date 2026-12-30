@@ -21,6 +21,7 @@ import { confirmDialog } from "@/components/admin/confirm";
 import { toast } from "@/components/admin/toast";
 import { requestCompletion, sendEditLink } from "@/lib/admin-actions";
 import { BUCKET_SIGNED, CONTRACT_FILE_COLUMNS, contractFiles, type JobRole } from "@/lib/types";
+import type { ImportPlanRow } from "@/lib/employee-import";
 import { cleanFieldValue, employeeVariables, variableLabel } from "@/lib/custom-variables";
 import {
   cn,
@@ -60,6 +61,8 @@ interface Employee {
   gender?: Gender | null;
   /** قيم متغيرات العقد الخاصة بالموظف */
   extra?: Record<string, string> | null;
+  /** عدد عقود (وظائف) الشخص نفسه */
+  records?: number;
   /** متغيرات يحتاجها عقد وظيفته ولم تُدخل قيمتها */
   missing_vars?: string[];
 }
@@ -133,6 +136,26 @@ function withIdConfirmed(r: ParsedRow, ok: boolean): ParsedRow {
   return { ...r, idConfirmed: ok, errors: ok || !r.idError ? rest : [r.idError, ...rest] };
 }
 
+async function postImport(rows: unknown[], apply: boolean): Promise<ImportPlanRow[]> {
+  const r = await fetch("/api/admin/employees/import", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rows, apply }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+  return j.rows as ImportPlanRow[];
+}
+
+/** ما سيحدث للصف إن كان غير المعتاد */
+function planNote(p?: ImportPlanRow): string | null {
+  if (p?.action === "extra") return `عقد إضافي${p.roles?.length ? ` مع عقد: ${p.roles.join("، ")}` : ""}`;
+  if (p?.action === "role") return `تتغير وظيفته المسجلة (${p.roles?.[0]})`;
+  if (p?.action === "skipped") return "مسجل خارج نطاق صلاحيتك، لن يُستورد";
+  return null;
+}
+
 export default function EmployeesPage() {
   const { supabase, settings, can, access } = useAdmin();
   const scope = access.gender_scope;
@@ -146,7 +169,6 @@ export default function EmployeesPage() {
   const [createRoles, setCreateRoles] = useState(true);
   const [hasEmailCol, setHasEmailCol] = useState(false);
   const [hasAddressCol, setHasAddressCol] = useState(false);
-  const [hasGenderCol, setHasGenderCol] = useState(false);
   const [importing, setImporting] = useState<string | null>(null);
   /** جنس الموظف كما يحدده نوع عقد وظيفته (إن كان رجالياً أو نسائياً) */
   const roleGender = (id?: string | null) => roles.find((r) => r.id === id)?.gender ?? null;
@@ -158,6 +180,8 @@ export default function EmployeesPage() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [totalAll, setTotalAll] = useState(0);
+  /** عدد الأشخاص: أقل من عدد الصفوف إن كان لبعضهم أكثر من عقد */
+  const [people, setPeople] = useState(0);
   const [incompleteCount, setIncompleteCount] = useState(0);
   const [onlyIncomplete, setOnlyIncomplete] = useState(false);
   const [roleFilter, setRoleFilter] = useState("");
@@ -188,6 +212,7 @@ export default function EmployeesPage() {
       setEmployees(j.rows as Employee[]);
       setTotal(j.total);
       setTotalAll(j.total_all);
+      setPeople(j.people ?? 0);
       setIncompleteCount(j.incomplete);
       setNoGenderCount(j.no_gender);
       if (!j.no_gender) setNoGender(false);
@@ -198,31 +223,48 @@ export default function EmployeesPage() {
     }
   }, [page, qDebounced, onlyIncomplete, roleFilter, noGender]);
 
-  // بيانات الموظفين الموجودين مسبقاً لأرقام الهوية في ملف الاستيراد فقط (بدل تحميل القائمة كاملة)
-  const [existingByNid, setExistingByNid] = useState<Map<string, Employee>>(new Map());
+  /** صفوف الاستيراد كما يستقبلها الخادم */
+  const importRows = useCallback(
+    (list: ParsedRow[], roleOf: (r: ParsedRow) => string) =>
+      list.map((r) => ({
+        line: r.line,
+        national_id: r.national_id,
+        id_confirmed: r.idConfirmed,
+        full_name: r.full_name,
+        phone: r.phone,
+        phone2: r.phone2,
+        email: r.email,
+        national_address: r.national_address,
+        gender: r.gender,
+        role: roleOf(r),
+        extra: r.extra,
+      })),
+    [],
+  );
+
+  // معاينة من الخادم: ماذا سيحدث لكل صف (جديد، تحديث، عقد إضافي…) قبل الحفظ
+  const [plan, setPlan] = useState<Map<number, ImportPlanRow>>(new Map());
+  const [planError, setPlanError] = useState<string | null>(null);
   useEffect(() => {
-    if (!parsed?.length) return;
+    setPlan(new Map());
+    setPlanError(null);
+    const list = (parsed ?? []).filter((r) => !r.errors.length || (r.confirmable && r.errors.every((x) => x === r.idError)));
+    if (!parsed || !list.length) return;
     let cancelled = false;
-    void (async () => {
-      const nids = [...new Set(parsed.filter((r) => !r.errors.length || r.confirmable).map((r) => r.national_id))];
-      const map = new Map<string, Employee>();
-      for (let i = 0; i < nids.length; i += 500) {
-        const { data } = await supabase
-          .from("employees")
-          .select("id,full_name,national_id,phone,phone2,id_confirmed,email,national_address,role_id,source,invite_token,gender,extra")
-          .in("national_id", nids.slice(i, i + 500));
-        ((data as Employee[]) ?? []).forEach((e) => map.set(e.national_id, e));
-      }
-      if (cancelled) return;
-      setExistingByNid(map);
-      // رقم قبِله المشرف سابقاً لا يُطلب قبوله من جديد
-      const known = (r: ParsedRow) => Boolean(r.idError && !r.idConfirmed && r.confirmable && map.get(r.national_id)?.id_confirmed);
-      if (parsed.some(known)) setParsed(parsed.map((r) => (known(r) ? withIdConfirmed(r, true) : r)));
-    })();
+    postImport(importRows(list, (r) => r.role_id ?? (r.role ? `new:${normRole(r.role)}` : "")), false)
+      .then((rows) => {
+        if (cancelled) return;
+        const map = new Map(rows.map((r) => [r.line, r]));
+        // رقم قبِله المشرف سابقاً لا يُطلب قبوله من جديد
+        const known = (r: ParsedRow) => Boolean(r.idError && !r.idConfirmed && r.confirmable && map.get(r.line)?.id_confirmed);
+        if (parsed.some(known)) setParsed(parsed.map((r) => (known(r) ? withIdConfirmed(r, true) : r)));
+        else setPlan(map);
+      })
+      .catch((e) => !cancelled && setPlanError((e as Error).message));
     return () => {
       cancelled = true;
     };
-  }, [parsed, supabase]);
+  }, [parsed, importRows]);
 
   useEffect(() => {
     void load();
@@ -265,7 +307,6 @@ export default function EmployeesPage() {
         .map((v) => ({ key: v.key, col: header.findIndex((h) => h && h.replace(/_/g, " ") === normHeader(variableLabel(v.key))) }))
         .filter((x) => x.col >= 0);
       const roleMap = new Map(roles.map((r) => [normRole(r.name), r]));
-      const seen = new Set<string>();
       const rows: ParsedRow[] = [];
       raw.slice(headerIdx + 1).forEach((r, i) => {
         const cells = r as unknown[];
@@ -284,8 +325,6 @@ export default function EmployeesPage() {
         const idErr = validateNationalId(national_id, settings.strict_id_validation);
         const idError = idErr && (national_id ? idErr : "رقم الهوية مفقود");
         if (idError) errors.push(idError);
-        if (national_id && seen.has(national_id)) errors.push("رقم هوية مكرر في الملف");
-        seen.add(national_id);
         if (!full_name) warnings.push("الاسم ناقص");
         else if (validateFullName(full_name)) warnings.push("الاسم غير ثلاثي");
         const phoneOk = phone && !validatePhone(phone);
@@ -326,9 +365,20 @@ export default function EmployeesPage() {
           newRole,
         });
       });
+      // تكرار الهوية بوظيفة أخرى عقد إضافي للشخص نفسه، والخطأ هو تكرار الوظيفة نفسها أو تركها فارغة
+      const rolesOf = new Map<string, Set<string>>();
+      const perId = new Map<string, number>();
+      rows.forEach((r) => perId.set(r.national_id, (perId.get(r.national_id) ?? 0) + 1));
+      rows.forEach((r) => {
+        if (!r.national_id || perId.get(r.national_id) === 1) return;
+        const seen = rolesOf.get(r.national_id) ?? new Set<string>();
+        const key = normRole(r.role);
+        if (!key) r.errors.push("رقم هوية مكرر بلا وظيفة");
+        else if (seen.has(key)) r.errors.push("مكرر في الملف بالوظيفة نفسها");
+        rolesOf.set(r.national_id, seen.add(key));
+      });
       setHasEmailCol(cols.email >= 0);
       setHasAddressCol(cols.address >= 0);
-      setHasGenderCol(cols.gender >= 0);
       setParsed(rows);
       if (!rows.length) toast("لم يتم العثور على بيانات في الملف", "error");
     } catch (e) {
@@ -342,7 +392,6 @@ export default function EmployeesPage() {
     if (!parsed) return null;
     const errs = parsed.filter((r) => r.errors.length).length;
     const newRoles = [...new Set(parsed.filter((r) => r.newRole && !r.errors.length).map((r) => r.role))];
-    const existing = existingByNid;
     const valid = parsed.filter((r) => !r.errors.length);
     return {
       total: parsed.length,
@@ -350,9 +399,10 @@ export default function EmployeesPage() {
       incomplete: valid.filter((r) => r.warnings.length).length,
       newRoles,
       valid: valid.length,
-      updates: valid.filter((r) => existing.has(r.national_id)).length,
+      updates: valid.filter((r) => ["update", "role"].includes(plan.get(r.line)?.action ?? "")).length,
+      extra: valid.filter((r) => plan.get(r.line)?.action === "extra").length,
     };
-  }, [parsed, createRoles, existingByNid]);
+  }, [parsed, plan]);
 
   const runImport = async () => {
     if (!parsed || !summary) return;
@@ -379,53 +429,20 @@ export default function EmployeesPage() {
           })),
         );
       }
-      // دمج مع البيانات الموجودة: الخانة الفارغة في الملف لا تمسح قيمة محفوظة مسبقاً
-      const byNid = existingByNid;
-      const hasPhone2 = parsed.some((r) => r.phone2);
-      const hasExtra = parsed.some((r) => Object.keys(r.extra).length);
-      const valid = parsed
-        .filter((r) => !r.errors.length)
-        .map((r) => {
-          const old = byNid.get(r.national_id);
-          return {
-            full_name: r.full_name || old?.full_name || "",
-            national_id: r.national_id,
-            // من ليس له إلا الجوال الثاني يصبح هو الأساسي حتى تصله الرسائل
-            phone: r.phone || old?.phone || r.phone2 || null,
-            ...(hasPhone2 ? { phone2: (r.phone || old?.phone ? r.phone2 : "") || old?.phone2 || null } : {}),
-            id_confirmed: r.idConfirmed || Boolean(old?.id_confirmed),
-            email: r.email || old?.email || null,
-            ...(hasAddressCol ? { national_address: r.national_address || old?.national_address || null } : {}),
-            ...(hasGenderCol ? { gender: r.gender || old?.gender || scope || null } : {}),
-            ...(hasExtra ? { extra: { ...(old?.extra ?? {}), ...r.extra } } : {}),
-            role_id: (r.role && roleIdByName.get(normRole(r.role))) || old?.role_id || null,
-            source: old?.source ?? "import",
-          };
-        });
-      let saved = 0;
-      for (let i = 0; i < valid.length; i += 500) {
-        setImporting(`جارٍ الاستيراد ${Math.min(i + 500, valid.length)} / ${valid.length}…`);
-        const { data, error } = await supabase
-          .from("employees")
-          .upsert(valid.slice(i, i + 500), { onConflict: "national_id" })
-          .select("id");
-        if (error) throw error;
-        saved += data?.length ?? 0;
-      }
-      // لمن حُدّد نطاقه: أرقام الهوية المسجلة خارج نطاقه يتخطاها الخادم
-      const skipped = valid.length - saved;
-      if (skipped > 0) toast(`تم استيراد ${saved} موظف، وتُخطّي ${skipped} لأنهم مسجلون خارج نطاق صلاحيتك`, "info");
-      else toast(`تم استيراد ${saved} موظف بنجاح`);
+      setImporting(`جارٍ استيراد ${summary.valid} صف…`);
+      const valid = parsed.filter((r) => !r.errors.length);
+      const done = await postImport(importRows(valid, (r) => (r.role && roleIdByName.get(normRole(r.role))) || ""), true);
+      const count = (a: ImportPlanRow["action"]) => done.filter((r) => r.action === a).length;
+      const skipped = count("skipped");
+      const extra = count("extra");
+      toast(
+        `تم استيراد ${done.length - skipped} صف${extra ? `، منها ${extra} عقد إضافي لموظف له وظيفة أخرى` : ""}${skipped ? `، وتُخطّي ${skipped} لأنهم مسجلون خارج نطاق صلاحيتك` : ""}`,
+        skipped ? "info" : "success",
+      );
       setParsed(null);
       await load();
     } catch (e) {
-      const msg = (e as Error).message;
-      toast(
-        /null value in column "phone"/.test(msg)
-          ? "لاستيراد موظفين بدون رقم جوال شغّل ملف التحديث 004_optional_fields.sql في Supabase أولاً"
-          : "فشل الاستيراد: " + msg,
-        "error",
-      );
+      toast("فشل الاستيراد: " + (e as Error).message, "error");
     } finally {
       setImporting(null);
     }
@@ -469,26 +486,47 @@ export default function EmployeesPage() {
       gender: scope ?? roleGender(editing.role_id) ?? editing.gender ?? null,
       ...(editing.extra ? { extra: Object.fromEntries(Object.entries(editing.extra).map(([k, v]) => [k, cleanFieldValue(v)]).filter(([, v]) => v)) } : {}),
     };
-    const missing = missingFields(payload);
+    let missing = missingFields(payload);
     if (
       editing.id &&
       !(await confirmDialog({
         title: "تأكيد تعديل بيانات الموظف",
         message: (
           <>
-            سيتم حفظ التعديلات على بيانات <b>{full_name}</b>. العقود الموقّعة سابقاً تبقى كما هي في الأرشيف.
+            سيتم حفظ التعديلات على بيانات <b>{full_name}</b>. {(editing.records ?? 1) > 1 && "بياناته الشخصية تتحدث في كل عقوده غير الموقّعة. "}العقود الموقّعة سابقاً تبقى كما هي في الأرشيف.
           </>
         ),
       }))
     )
       return;
+    // هوية مسجلة بوظيفة أخرى: يُضاف له عقد آخر بعد التأكيد
+    if (!editing.id) {
+      const { data } = await supabase.from("employees").select("full_name,role_id").eq("national_id", national_id);
+      const same = (data as Pick<Employee, "full_name" | "role_id">[] | null) ?? [];
+      if (same.length) {
+        if (!payload.role_id) return toast("رقم الهوية مسجل مسبقاً. لإضافة عقد آخر له اختر الوظيفة", "error");
+        if (same.some((x) => x.role_id === payload.role_id)) return toast("رقم الهوية مسجل مسبقاً بالوظيفة نفسها", "error");
+        const ok = await confirmDialog({
+          title: "إضافة عقد آخر للموظف",
+          message: (
+            <>
+              <b>{same[0].full_name}</b> مسجل بوظيفة: <b>{same.map((x) => roleById.get(x.role_id ?? "")?.name ?? "بدون وظيفة").join("، ")}</b>. سيُضاف له عقد
+              آخر بوظيفة <b>{roleById.get(payload.role_id)?.name}</b>، ويوقّع كل عقد على حدة. البيانات التي كتبتها هنا تُحدِّث ملفه.
+            </>
+          ),
+          confirmText: "نعم، أضف العقد",
+        });
+        if (!ok) return;
+        missing = []; // تُكمَّل من ملفه المسجل
+      }
+    }
     const { error } = editing.id
       ? await supabase.from("employees").update(payload).eq("id", editing.id)
       : await supabase.from("employees").insert({ ...payload, source: "manual" });
     if (error) {
       toast(
         error.code === "23505"
-          ? "رقم الهوية مسجل مسبقاً"
+          ? "رقم الهوية مسجل مسبقاً (أو مسجل بالوظيفة نفسها)"
           : /null value in column "phone"/.test(error.message)
             ? "لحفظ موظف بدون جوال شغّل ملف التحديث 004_optional_fields.sql في Supabase أولاً"
             : error.message,
@@ -571,7 +609,16 @@ export default function EmployeesPage() {
       title: "تأكيد حذف الموظف",
       message: (
         <>
-          سيتم حذف <b>{e.full_name}</b> نهائياً مع جميع عقوده الموقّعة وملفاتها من الأرشيف. لا يمكن التراجع عن هذا الإجراء.
+          {(e.records ?? 1) > 1 ? (
+            <>
+              سيتم حذف وظيفة <b>{roleById.get(e.role_id ?? "")?.name ?? "بدون وظيفة"}</b> لـ <b>{e.full_name}</b> مع عقودها الموقّعة وملفاتها من الأرشيف، وتبقى وظيفته الأخرى وعقدها.
+            </>
+          ) : (
+            <>
+              سيتم حذف <b>{e.full_name}</b> نهائياً مع جميع عقوده الموقّعة وملفاتها من الأرشيف.
+            </>
+          )}{" "}
+          لا يمكن التراجع عن هذا الإجراء.
         </>
       ),
       danger: true,
@@ -613,7 +660,7 @@ export default function EmployeesPage() {
           <div>
             <h2 className="font-bold text-gray-900">رفع ملف إكسل (Excel/CSV)</h2>
             <p className="mt-1 text-sm text-gray-500">
-              الأعمدة: <b>الاسم الثلاثي</b>، <b>رقم الهوية</b>، <b>رقم الجوال</b>، <b>رقم الجوال الثاني</b> (اختياري)، <b>البريد الإلكتروني</b>، <b>الوظيفة</b>، <b>العنوان الوطني المختصر</b>، <b>الجنس</b> (ذكر أو أنثى). رقم الهوية فقط إلزامي، والبيانات الناقصة تُستورد وتظهر بعلامة لإكمالها. الموظفون الموجودون مسبقاً تُحدَّث بياناتهم دون مسح ما هو محفوظ.
+              الأعمدة: <b>الاسم الثلاثي</b>، <b>رقم الهوية</b>، <b>رقم الجوال</b>، <b>رقم الجوال الثاني</b> (اختياري)، <b>البريد الإلكتروني</b>، <b>الوظيفة</b>، <b>العنوان الوطني المختصر</b>، <b>الجنس</b> (ذكر أو أنثى). رقم الهوية فقط إلزامي، والبيانات الناقصة تُستورد وتظهر بعلامة لإكمالها. الموظفون الموجودون مسبقاً تُحدَّث بياناتهم دون مسح ما هو محفوظ. ومن له وظيفتان يُكتب في صفّين بالهوية نفسها، فيكون له عقد لكل وظيفة.
             </p>
           </div>
           <button className="btn-outline" onClick={downloadTemplate}>
@@ -649,8 +696,9 @@ export default function EmployeesPage() {
               <span className="badge bg-gray-100 text-gray-700">{summary.total} صف</span>
               <span className="badge bg-brand-50 text-brand-700">{summary.valid} صالح</span>
               {summary.updates > 0 && <span className="badge bg-blue-50 text-blue-700">{summary.updates} تحديث</span>}
+              {summary.extra > 0 && <span className="badge bg-sky-50 text-sky-800">{summary.extra} عقد إضافي</span>}
               {summary.incomplete > 0 && <span className="badge bg-amber-50 text-amber-700">{summary.incomplete} بيانات ناقصة</span>}
-              {summary.errs > 0 && <span className="badge bg-red-50 text-red-700">{summary.errs} خطأ في الهوية</span>}
+              {summary.errs > 0 && <span className="badge bg-red-50 text-red-700">{summary.errs} صف فيه خطأ</span>}
             </div>
             {summary.newRoles.length > 0 && (
               <label className="mt-3 flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
@@ -715,6 +763,9 @@ export default function EmployeesPage() {
                         ) : (
                           <CheckCircle2 className="size-4 text-brand-600" />
                         )}
+                        {!r.errors.length && planNote(plan.get(r.line)) && (
+                          <span className="mt-0.5 block font-semibold text-sky-800">{planNote(plan.get(r.line))}</span>
+                        )}
                         {r.confirmable && (
                           <label className="mt-1 flex w-fit cursor-pointer items-center gap-1.5 font-medium text-gray-700">
                             <input
@@ -722,7 +773,7 @@ export default function EmployeesPage() {
                               className="accent-brand-600"
                               checked={r.idConfirmed}
                               disabled={Boolean(importing)}
-                              onChange={(e) => setParsed(parsed.map((x) => (x.line === r.line ? withIdConfirmed(x, e.target.checked) : x)))}
+                              onChange={(e) => setParsed(parsed.map((x) => (x.national_id === r.national_id && x.confirmable ? withIdConfirmed(x, e.target.checked) : x)))}
                             />
                             طابقته بصورة الهوية، اقبل الرقم
                           </label>
@@ -736,13 +787,15 @@ export default function EmployeesPage() {
             <div className="mt-4 flex flex-wrap gap-2">
               <button className="btn-primary" disabled={!summary.valid || Boolean(importing)} onClick={runImport}>
                 {importing ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
-                {importing ?? `استيراد ${summary.valid} موظف`}
+                {importing ?? `استيراد ${summary.valid} صف`}
               </button>
               <button className="btn-ghost" onClick={() => setParsed(null)} disabled={Boolean(importing)}>
                 إلغاء
               </button>
             </div>
+            {planError && <p className="mt-2 text-xs font-medium text-red-600">تعذرت معاينة الاستيراد: {planError}</p>}
             <p className="mt-2 text-xs text-gray-500">
+              {summary.extra > 0 && "«عقد إضافي»: الهوية نفسها بوظيفة أخرى، فيصبح لصاحبها عقد لكل وظيفة ويوقّع كلاً منها. "}
               {summary.incomplete > 0 && "الصفوف ذات البيانات الناقصة تُستورد، وتظهر بعلامة في القائمة لإكمالها أو مراسلة الموظف. "}
               {summary.errs > 0 && "الصفوف التي فيها خطأ لن تُستورد. إن كان رقم الهوية مطابقاً لصورة الهوية فاقبله من عمود «الحالة»."}
             </p>
@@ -755,7 +808,7 @@ export default function EmployeesPage() {
       <section className="card mt-4 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 p-3">
           <div className="flex flex-wrap items-center gap-2 px-1">
-            <h2 className="font-bold text-gray-900">القائمة ({totalAll})</h2>
+            <h2 className="font-bold text-gray-900">القائمة ({totalAll}{people && people !== totalAll ? ` عقد لـ ${people} موظف` : ""})</h2>
             {incompleteCount > 0 && (
               <button
                 type="button"
@@ -853,6 +906,7 @@ export default function EmployeesPage() {
                       </>
                     )}
                     {roleById.get(e.role_id ?? "")?.name ?? "بدون وظيفة"}
+                    {(e.records ?? 1) > 1 && <span className="font-semibold text-sky-800"> · له {e.records === 2 ? "عقدان" : `${e.records} عقود`}</span>}
                     {e.gender && !scope && <> · {GENDER_LABEL[e.gender]}</>}
                     {e.source === "self" && <span className="mr-1 text-amber-600">(سجّل ذاتياً)</span>}
                   </p>

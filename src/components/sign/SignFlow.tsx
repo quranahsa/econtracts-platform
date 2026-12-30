@@ -61,6 +61,9 @@ type Step = "form" | "contract" | "done";
 interface LookupResult {
   found: boolean;
   by_token?: boolean;
+  /** العقد المعروض، وكل عقود الشخص إن كانت له أكثر من وظيفة */
+  record?: string;
+  records?: Array<{ id: string; role_name: string | null; signed: boolean; approval_pending: boolean }>;
   employee?: {
     full_name: string;
     national_id?: string;
@@ -164,6 +167,8 @@ export default function SignFlow() {
 
   const cc = config?.default_country_code ?? "966";
   const registered = Boolean(lookup?.found);
+  const record = lookup?.record;
+  const records = lookup?.records ?? [];
   const alreadySigned = Boolean(lookup?.already_signed);
   const roleLocked = registered && Boolean(lookup?.employee?.role_id);
   // بيانات الموظف المسجل تُعرض للتأكيد، ولا تُفتح للتعديل إلا عند الضغط على "تعديل"
@@ -253,6 +258,32 @@ export default function SignFlow() {
     [config],
   );
 
+  /** فتح عقد آخر للشخص نفسه: لكل عقد إقراره وتوقيعه */
+  const openRecord = async (id: string) => {
+    setFormError(null);
+    setLookingUp(true);
+    try {
+      const r = await api<LookupResult>("/api/sign/lookup", { national_id: nationalId, token, record: id }, true);
+      if (!r.found) throw new Error("العقد غير متاح، يرجى تحديث الصفحة");
+      setRoleId("");
+      applyLookup(r);
+      setFields([]);
+      setFieldValues({});
+      setTemplate(null);
+      setAgreed(false);
+      setSigDataUrl(null);
+      setSubmitError(null);
+      setShowEditRequest(false);
+      setDone(null);
+      setStep("form");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (e) {
+      setFormError((e as Error).message);
+    } finally {
+      setLookingUp(false);
+    }
+  };
+
   const onNationalIdChange = (v: string) => {
     const clean = normalizeNationalId(v).slice(0, 15);
     setNationalId(clean);
@@ -310,13 +341,13 @@ export default function SignFlow() {
   useEffect(() => {
     if (!roleId || nationalId.length < 10 || lookingUp || alreadySigned) return;
     let cancelled = false;
-    api<{ fields: ContractField[] }>("/api/sign/template", { role_id: roleId, national_id: nationalId, token })
+    api<{ fields: ContractField[] }>("/api/sign/template", { role_id: roleId, national_id: nationalId, token, record })
       .then((r) => !cancelled && applyFields(r.fields))
       .catch(() => !cancelled && setFields([]));
     return () => {
       cancelled = true;
     };
-  }, [roleId, nationalId, lookingUp, alreadySigned, token]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [roleId, nationalId, lookingUp, alreadySigned, token, record]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const goToContract = async () => {
     setFormError(null);
@@ -332,6 +363,7 @@ export default function SignFlow() {
         role_id: roleId,
         national_id: nationalId,
         token,
+        record,
       });
       const values = applyFields(r.fields);
       const blank = r.fields.filter((f) => !cleanFieldValue(values[f.key]));
@@ -397,6 +429,7 @@ export default function SignFlow() {
         national_id: nationalId,
         phone: copyPhone,
         token,
+        record,
       }, true);
       setCopyLinks(r);
       setShowEditRequest(thenEdit);
@@ -444,6 +477,7 @@ export default function SignFlow() {
         role_id: roleId,
         gender,
         token,
+        record,
         template_version: template.version,
         fields: Object.fromEntries(fields.map((f) => [f.key, cleanFieldValue(fieldValues[f.key])])),
       });
@@ -554,6 +588,35 @@ export default function SignFlow() {
               </div>
             </Field>
 
+            {records.length > 1 && (
+              <div className="rounded-xl border border-brand-200 bg-brand-50/60 p-4">
+                <p className="text-sm font-bold text-gray-900">
+                  {records.length === 2 ? "لديك عقدان" : `لديك ${records.length} عقود`}، ويُوقَّع كل عقد على حدة
+                </p>
+                <ul className="mt-3 space-y-2">
+                  {records.map((x) => (
+                    <li key={x.id}>
+                      <button
+                        type="button"
+                        aria-pressed={x.id === record}
+                        disabled={lookingUp}
+                        onClick={() => x.id !== record && void openRecord(x.id)}
+                        className={cn(
+                          "flex w-full items-center justify-between gap-3 rounded-xl border bg-white px-4 py-3 text-right text-sm transition",
+                          x.id === record ? "border-brand-600 ring-1 ring-brand-600" : "border-gray-200 hover:border-brand-400",
+                        )}
+                      >
+                        <span className="font-semibold text-gray-900">عقد {x.role_name ?? "بدون وظيفة"}</span>
+                        <span className={cn("shrink-0 text-xs font-semibold", x.signed ? (x.approval_pending ? "text-amber-700" : "text-brand-700") : "text-gray-500")}>
+                          {x.signed ? (x.approval_pending ? "موقّع، بانتظار الاعتماد" : "موقّع") : "لم يُوقَّع"}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {approvalPending && lookup?.employee && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
                 <div className="flex items-start gap-3">
@@ -606,7 +669,7 @@ export default function SignFlow() {
                       {showEditRequest && copyLinks.employee ? (
                         <SignedEditRequest
                           initial={copyLinks.employee}
-                          verify={{ national_id: nationalId, verify_phone: copyPhone, token }}
+                          verify={{ national_id: nationalId, verify_phone: copyPhone, token, record }}
                           countryCode={cc}
                           onClose={() => setShowEditRequest(false)}
                         />
@@ -949,6 +1012,17 @@ export default function SignFlow() {
             <bdi dir="ltr">.pdf</bdi>
           </p>
 
+          {records
+            .filter((x) => x.id !== record && !x.signed)
+            .map((x) => (
+              <div key={x.id} className="mt-6 rounded-xl border border-brand-200 bg-brand-50 p-4 text-right">
+                <p className="text-sm font-semibold text-brand-900">بقي لك عقد آخر لم توقّعه: عقد {x.role_name ?? ""}</p>
+                <button type="button" className="btn-primary mt-3 w-full py-3" disabled={lookingUp} onClick={() => void openRecord(x.id)}>
+                  {lookingUp ? <Loader2 className="size-5 animate-spin" /> : <FileText className="size-5" />} الانتقال إلى العقد الآخر
+                </button>
+              </div>
+            ))}
+
           {done.pendingApproval ? (
             <div className="mt-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-right text-sm leading-6 text-amber-900">
               <Clock className="mt-0.5 size-5 shrink-0 text-amber-600" />
@@ -1002,6 +1076,7 @@ export default function SignFlow() {
           )}
         </section>
       )}
+      {step === "done" && formError && <ErrorBox message={formError} />}
     </Shell>
   );
 }

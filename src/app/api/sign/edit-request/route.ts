@@ -1,4 +1,5 @@
 import { cleanEditData, currentSignedContract } from "@/lib/edit-apply";
+import { personRecords, pickRecord } from "@/lib/employee-records";
 import { errorJson, isUuid, json, loadSettings } from "@/lib/server-data";
 import { getServiceSupabase } from "@/lib/supabase/server";
 import { normalizeNationalId, phoneMatches } from "@/lib/utils";
@@ -13,6 +14,7 @@ export async function POST(req: Request) {
       national_id?: string;
       verify_phone?: string;
       token?: string;
+      record?: string;
       full_name?: string;
       phone?: string;
       email?: string;
@@ -22,15 +24,9 @@ export async function POST(req: Request) {
     const settings = await loadSettings();
     const cc = settings.default_country_code;
 
-    let q = sb.from("employees").select("id,full_name,phone,phone2,email");
-    const byToken = isUuid(b.token);
-    if (byToken) q = q.eq("invite_token", b.token!);
-    else {
-      const nid = normalizeNationalId(b.national_id ?? "");
-      if (!nid) return errorJson("رقم الهوية مطلوب");
-      q = q.eq("national_id", nid);
-    }
-    const { data: emp } = await q.maybeSingle();
+    if (!isUuid(b.token) && !normalizeNationalId(b.national_id ?? "")) return errorJson("رقم الهوية مطلوب");
+    const { rows, byToken, tokenRecord } = await personRecords(b, "id,full_name,phone,phone2,email");
+    const emp = pickRecord(rows, b, tokenRecord);
     if (!emp) return errorJson("لم يتم العثور على الموظف", 404);
     if (!byToken && !phoneMatches(b.verify_phone, emp, cc)) {
       return errorJson("رقم الجوال لا يطابق الرقم المسجل لدى الموارد البشرية", 403);
@@ -39,11 +35,13 @@ export async function POST(req: Request) {
     const data = cleanEditData(b, cc);
     if (typeof data === "string") return errorJson(data);
     const old = { full_name: emp.full_name, phone: emp.phone, email: emp.email };
-    if (old.full_name === data.full_name && old.phone === data.phone && (old.email ?? "") === (data.email ?? "")) {
+    const c = await currentSignedContract(sb, emp.id, settings.contract_year);
+    // من له عقدان: تعديل بياناته في أحدهما يحدّث ملفه كله، فيبقى له أن يطلب تحديث عقده الآخر بالبيانات نفسها
+    const inContract = !c || (c.full_name === data.full_name && c.phone === data.phone && (c.email ?? "") === (data.email ?? ""));
+    if (inContract && old.full_name === data.full_name && old.phone === data.phone && (old.email ?? "") === (data.email ?? "")) {
       return errorJson("لم تقم بتغيير أي بيانات");
     }
 
-    const c = await currentSignedContract(sb, emp.id, settings.contract_year);
     // طلب واحد معلّق لكل موظف: الطلب الجديد يحل محل السابق
     await sb.from("edit_requests").delete().eq("employee_id", emp.id).eq("status", "pending");
     const { error } = await sb.from("edit_requests").insert({

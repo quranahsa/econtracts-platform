@@ -143,7 +143,7 @@ export async function remindEmployee(
 ): Promise<void> {
   const { data: emp } = await sb
     .from("employees")
-    .select("id,full_name,phone,invite_token,reminders_sent,job_roles(name)")
+    .select("id,national_id,full_name,phone,invite_token,reminders_sent,job_roles(name)")
     .eq("id", employeeId)
     .maybeSingle();
   if (!emp?.phone) return;
@@ -182,5 +182,5 @@ export async function remindEmployee(
   await sb
     .from("employees")
     .update({ reminders_sent: (emp.reminders_sent ?? 0) + 1, last_reminded_at: new Date().toISOString() })
-    .eq("id", emp.id);
+    .eq("national_id", emp.national_id);
 }
