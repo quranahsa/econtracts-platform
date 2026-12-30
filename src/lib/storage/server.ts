@@ -138,6 +138,56 @@ export async function listObjects(bucket: string, dir: string): Promise<Array<{ 
   return [...out.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
 
+/** أين تُحفظ ملفات هذا القسم فعلاً؟ bucket = null إن رفض الـ Bucket عرض محتواه */
+export async function locateObjects(bucket: string): Promise<{ database: Set<string>; bucket: Set<string> | null }> {
+  const rows = await query<{ path: string }>(`select path from storage_objects where bucket = $1`, [bucket]);
+  const database = new Set(rows.map((r) => r.path));
+  const client = s3();
+  if (!client) return { database, bucket: new Set() };
+  const found = new Set<string>();
+  try {
+    const prefix = await key(bucket, "");
+    let token: string | undefined;
+    do {
+      const r = await client.send(new ListObjectsV2Command({ Bucket: process.env.S3_BUCKET, Prefix: prefix, ContinuationToken: token }));
+      for (const o of r.Contents ?? []) if (o.Key) found.add(o.Key.slice(prefix.length));
+      token = r.IsTruncated ? r.NextContinuationToken : undefined;
+    } while (token);
+  } catch (e) {
+    if (!isDenied(e)) throw e;
+    return { database, bucket: null };
+  }
+  return { database, bucket: found };
+}
+
+/**
+ * ينسخ إلى الـ Bucket الملفات المحفوظة داخل قاعدة البيانات فقط (حُفظت فيها وقت رفض الـ Bucket للكتابة).
+ * تبقى نسخة قاعدة البيانات كما هي، ولا يُكتب فوق ملف موجود في الـ Bucket. تعيد null إن كان الـ Bucket غير متاح.
+ */
+export async function mirrorToBucket(bucket: string): Promise<number | null> {
+  const client = s3();
+  if (!client) return null;
+  const at = await locateObjects(bucket);
+  if (!at.bucket) return null;
+  let n = 0;
+  for (const path of at.database) {
+    if (at.bucket.has(path)) continue;
+    const o = await dbGet(bucket, path);
+    if (!o) continue; // حُذف أثناء النسخ
+    try {
+      await client.send(
+        new PutObjectCommand({ Bucket: process.env.S3_BUCKET, Key: await key(bucket, path), Body: o.body, ContentType: o.contentType }),
+      );
+      n++;
+    } catch (e) {
+      if (!isDenied(e)) throw e;
+      logDenied("put", e);
+      return null;
+    }
+  }
+  return n;
+}
+
 /**
  * ملفات الـ Bucket قد تكون مقروءة عبر رابط CDN العام، لذلك تُحفظ تحت بادئة سرية عشوائية
  * (تُنشأ مرة واحدة في قاعدة البيانات) فلا يمكن تخمين مسار أي ملف. الوصول يتم فقط بروابط المنصة الموقعة.

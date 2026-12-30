@@ -11,10 +11,18 @@ interface Backup {
   url: string;
 }
 
+interface FileStatus {
+  total: number;
+  database: number;
+  bucket: number | null;
+  missing: number;
+}
+
 /** بطاقة النسخ الاحتياطية (صفحة الإعدادات) */
 export default function BackupsCard() {
   const [list, setList] = useState<Backup[] | null>(null);
   const [last, setLast] = useState<{ status: string; last_error: string | null; created_at?: string } | null>(null);
+  const [files, setFiles] = useState<FileStatus | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -24,6 +32,7 @@ export default function BackupsCard() {
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       setList(j.backups);
       setLast(j.last_job);
+      setFiles(j.contract_files ?? null);
     } catch (e) {
       setList([]);
       toast("تعذر تحميل النسخ الاحتياطية: " + (e as Error).message, "error");
@@ -60,8 +69,33 @@ export default function BackupsCard() {
         </button>
       </div>
       <p className="text-xs text-gray-500">
-        نسخة كاملة لقاعدة البيانات تلقائياً كل يوم الساعة 3 فجراً، وتُحفظ آخر 14 يوماً في مساحة التخزين.
+        نسخة من بيانات المنصة تلقائياً كل يوم الساعة 3 فجراً، وتُحفظ آخر 14 يوماً. ملفات العقود (PDF والصور) لا تدخل فيها، ولها نسخة مستقلة هنا.
       </p>
+      {files && (
+        <div className="space-y-2 rounded-lg border p-3 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium">ملفات العقود: {files.total}</span>
+            {files.total > 0 && (
+              <a className="btn-outline px-3 py-1.5 text-xs" href="/api/admin/backups/files">
+                <Download className="size-3.5" /> تنزيل نسخة من ملفات العقود (ZIP)
+              </a>
+            )}
+          </div>
+          <p className="text-xs text-gray-500">
+            داخل قاعدة البيانات: {files.database} · في مساحة التخزين: {files.bucket ?? "تعذر الفحص (المفتاح مرفوض)"}
+          </p>
+          {files.missing > 0 && (
+            <p className="rounded-lg bg-red-50 p-2 text-xs text-red-700">
+              {files.bucket === null ? "ملفات ليست في قاعدة البيانات وتعذر التحقق منها" : "ملفات مفقودة"}: {files.missing}
+            </p>
+          )}
+          {files.bucket === null && files.database > 0 && (
+            <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-800">
+              ملفات العقود محفوظة في مكان واحد فقط. نزّل نسخة منها واحفظها خارج المنصة، وكرر ذلك كلما وُقّعت عقود جديدة.
+            </p>
+          )}
+        </div>
+      )}
       {last?.status === "failed" && (
         <p className="rounded-lg bg-red-50 p-2 text-xs text-red-700">
           فشلت آخر محاولة

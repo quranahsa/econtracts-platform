@@ -2,6 +2,7 @@ import { enqueue } from "@/lib/jobs";
 import { query } from "@/lib/db/sql";
 import { requireAdmin } from "@/lib/supabase/server";
 import { errorJson, json } from "@/lib/server-data";
+import { contractFileStatus } from "@/lib/contract-files-backup";
 import { listObjects, signObjectToken } from "@/lib/storage/server";
 
 /** النسخ الاحتياطية اليومية لقاعدة البيانات: عرض القائمة وروابط التنزيل، وتشغيل نسخة الآن */
@@ -20,7 +21,8 @@ export async function GET() {
     const last = await query<{ status: string; last_error: string | null; finished_at: string | null; created_at: string }>(
       `select status, last_error, finished_at, created_at from jobs where kind = 'backup' order by id desc limit 1`,
     );
-    return json({ backups, last_job: last[0] ?? null });
+    const contract_files = await contractFileStatus().catch(() => null);
+    return json({ backups, last_job: last[0] ?? null, contract_files });
   } catch (e) {
     return errorJson((e as Error).message, 500);
   }

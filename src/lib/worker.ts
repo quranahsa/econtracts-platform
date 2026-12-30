@@ -6,7 +6,7 @@ import { enqueue, registerJob, runJobsOnce } from "@/lib/jobs";
 import { deliverSignedContract, remindEmployee } from "@/lib/notify";
 import { loadSettings } from "@/lib/server-data";
 import { getServiceSupabase } from "@/lib/supabase/server";
-import { deleteObjects, listObjects, putObject } from "@/lib/storage/server";
+import { deleteObjects, listObjects, mirrorToBucket, putObject } from "@/lib/storage/server";
 import { BUCKET_SIGNED } from "@/lib/types";
 import { reportError } from "@/lib/monitoring";
 
@@ -118,6 +118,12 @@ registerJob("backup", async () => {
     "application/gzip",
   );
   console.log(`[backup] ${file} ${body.byteLength} bytes`);
+  // ملفات العقود التي حُفظت داخل قاعدة البيانات تُنسخ إلى الـ Bucket متى صار متاحاً. فشلها لا يُفشل نسخة الجداول
+  const copied = await mirrorToBucket(BUCKET_SIGNED).catch((e) => {
+    reportError(e, { step: "backup-files" });
+    return null;
+  });
+  console.log(`[backup] contract files copied to bucket: ${copied ?? "unavailable"}`);
 });
 
 // ---------------------------------------------------------------------------
