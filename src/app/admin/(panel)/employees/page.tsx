@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { WhatsAppIcon } from "@/components/sign/SignFlow";
+import { WhatsAppIcon } from "@/components/WhatsAppIcon";
 import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
 import Modal from "@/components/admin/Modal";
 import { confirmDialog } from "@/components/admin/confirm";

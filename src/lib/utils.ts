@@ -109,6 +109,13 @@ export function contactTelHref(n: string): string {
   return "tel:" + normalizeContactNumber(n);
 }
 
+/** رابط محادثة واتساب لرقم التواصل — null للهاتف الثابت والرقم الموحّد لأنهما بلا واتساب غالباً */
+export function contactWhatsAppHref(n: string): string | null {
+  const t = normalizeContactNumber(n).replace(/^00/, "+");
+  const intl = t.startsWith("+") && !t.startsWith("+966") ? t.slice(1) : normalizePhone(t);
+  return validatePhone(intl) ? null : `https://wa.me/${intl}`;
+}
+
 export function maskPhone(phone: string, countryCode = "966"): string {
   const p = displayPhone(phone, countryCode);
   if (p.length < 6) return p;

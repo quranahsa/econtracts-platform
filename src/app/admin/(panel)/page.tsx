@@ -18,7 +18,7 @@ import {
 import { PageHeader, useAdmin } from "@/components/admin/AdminShell";
 import { toast } from "@/components/admin/toast";
 import { confirmDialog } from "@/components/admin/confirm";
-import { WhatsAppIcon } from "@/components/sign/SignFlow";
+import { WhatsAppIcon } from "@/components/WhatsAppIcon";
 import {
   downloadSigned,
   openSigned,
