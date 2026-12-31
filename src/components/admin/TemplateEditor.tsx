@@ -194,7 +194,7 @@ export default function TemplateEditor() {
       setDocxSource(file);
       setDirty(true);
       toast(
-        warnings.length ? `تم التحويل مع ${warnings.length} ملاحظة تنسيق — راجع النص` : "تم تحويل ملف Word، يمكنك إضافة المتغيرات وتعديل النص",
+        warnings.length ? `تم التحويل مع ${warnings.length} ملاحظة تنسيق — راجع النص` : "تم تحويل ملف Word. إن أردت التنسيق كاملاً بأحجامه فانسخ النص من Word والصقه هنا",
         warnings.length ? "info" : "success",
       );
     } catch (e) {
@@ -741,7 +741,7 @@ export default function TemplateEditor() {
                 </div>
               </div>
               <label className="block text-xs text-gray-500">
-                حجم الخط: <b className="text-gray-800">{tpl.font_size}px</b>
+                حجم الخط الأساسي: <b className="text-gray-800">{Math.round(tpl.font_size * 0.75 * 2) / 2} نقطة</b> (للنص الذي لم تحدد حجمه من شريط الأدوات)
                 <input
                   type="range"
                   min={11}

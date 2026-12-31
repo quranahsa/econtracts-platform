@@ -1,5 +1,6 @@
 "use client";
 /** أدوات معالجة ملفات القوالب في المتصفح (PDF → صور، Word → HTML، ضغط الصور) */
+import { continueNumbering } from "./tidy-html";
 
 export async function canvasToBlob(c: HTMLCanvasElement, type = "image/jpeg", q = 0.9): Promise<Blob> {
   const b = await new Promise<Blob | null>((r) => c.toBlob(r, type, q));
@@ -72,7 +73,9 @@ export async function docxToHtml(file: File): Promise<{ html: string; warnings: 
       ],
     },
   );
-  return { html: res.value, warnings: res.messages.map((m) => m.message) };
+  const body = new DOMParser().parseFromString(res.value, "text/html").body;
+  continueNumbering(body);
+  return { html: body.innerHTML, warnings: res.messages.map((m) => m.message) };
 }
 
 export function fileExt(name: string): string {

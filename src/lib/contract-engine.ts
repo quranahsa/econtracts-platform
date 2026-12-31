@@ -342,12 +342,15 @@ const LAYOUT2_CSS = `
 function materializeListMarkers(root: HTMLElement, layout: number) {
   root.querySelectorAll("ol, ul").forEach((list) => {
     const ordered = list.tagName === "OL";
+    const arabic = ordered && (list as HTMLElement).style.listStyleType === "arabic-indic";
     let n = Number(list.getAttribute("start") ?? 1) || 1;
     (list as HTMLElement).style.listStyle = "none";
     Array.from(list.children).forEach((li) => {
       if (li.tagName !== "LI") return;
       const marker = document.createElement("span");
-      marker.textContent = ordered ? `${n++}. ` : "• ";
+      const digits = String(n).replace(/\d/g, (d) => (arabic ? "٠١٢٣٤٥٦٧٨٩"[Number(d)] : d));
+      marker.textContent = ordered ? `${digits}. ` : "• ";
+      n++;
       if (layout >= 2) marker.className = "ce-marker";
       else marker.style.cssText = "display:inline-block;min-width:1.4em;font-weight:600";
       li.insertBefore(marker, li.firstChild);

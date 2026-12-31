@@ -67,9 +67,11 @@ function cleanAttributes(body: HTMLElement) {
     for (const k of names) if (el.getAttribute(k)) keep[k] = el.getAttribute(k)!;
     const cell = el.tagName === "TD" || el.tagName === "TH";
     const border = cell ? el.style.border : "";
+    const arabicDigits = el.tagName === "OL" && el.style.listStyleType === "arabic-indic";
     for (const a of Array.from(el.attributes)) el.removeAttribute(a.name);
     for (const [k, v] of Object.entries(keep)) el.setAttribute(k, v);
     if (/^(center|left|justify)$/.test(align) && (isBlock(el) || cell)) el.style.textAlign = align;
+    if (arabicDigits) el.style.listStyleType = "arabic-indic";
     if (cell && (border || el.closest("table")?.querySelector("th"))) {
       el.style.border = border || "1px solid #cfd8d5";
       el.style.padding = "6px 10px";
@@ -217,6 +219,25 @@ function dropEmpty(body: HTMLElement) {
   while (w.nextNode()) w.currentNode.nodeValue = (w.currentNode.nodeValue ?? "").replace(/[\u00a0\t\r\n ]+/g, " ");
 }
 
+const BULLET_LINE = /^[•●▪◦*\-–]\s*\S/;
+
+/**
+ * قائمة مرقمة قطعتها نقاط فرعية (1، ثم نقاط، ثم 1 من جديد): تكمل رقم ما قبلها.
+ * الرقم المكتوب صراحة في القائمة (start) لا يتغير.
+ */
+export function continueNumbering(body: HTMLElement) {
+  let last = 0;
+  let between = false;
+  for (const el of Array.from(body.children)) {
+    if (el.tagName === "OL") {
+      if (between && last && !el.hasAttribute("start")) el.setAttribute("start", String(last + 1));
+      last = (Number(el.getAttribute("start")) || 1) + Array.from(el.children).filter((c) => c.tagName === "LI").length - 1;
+      between = false;
+    } else if (el.tagName === "UL" || (el.tagName === "P" && (BULLET_LINE.test(textOf(el)) || (between && !textOf(el))))) between = true;
+    else last = 0;
+  }
+}
+
 export function tidyContractHtml(html: string): string {
   const doc = parse(html);
   const body = doc.body;
@@ -239,6 +260,7 @@ export function tidyContractHtml(html: string): string {
   cleanLists(body);
   headingsAndWeight(body);
   dropEmpty(body);
+  continueNumbering(body);
   body.normalize();
   return body.innerHTML.replace(/> (?=<(p|h2|h3|ol|ul|li|table)\b)/g, ">").replace(/ (<\/(p|h2|h3|li)>)/g, "$1");
 }
@@ -286,7 +308,8 @@ export function plainToHtml(text: string): string {
 
 /** هل في النص آثار لصق تحتاج ترتيباً؟ */
 export function looksUntidy(html: string): boolean {
-  return /style="[^"]*(font-family|font-size|background|line-height)|<(code|font|pre)\b|<li[^>]*>\s*<(p|div|h\d)\b/i.test(html);
+  // الأحجام بالنقاط (pt) اختارها المستخدم أو جاءت من Word، وليست أثر لصق
+  return /style="[^"]*(font-family|font-size:\s*[\d.]+(px|r?em|%))|<(code|font|pre)\b|<li[^>]*>\s*<(p|div|h\d)\b/i.test(html);
 }
 
 function notesStart(body: HTMLElement): Element | null {
